@@ -113,14 +113,15 @@ const MALFORMED_CONFIGS = [
 
 describe("malformed config warnings", () => {
   it.each(MALFORMED_CONFIGS)(
-    "returns an actionable warning and keeps the images for $case",
+    "returns an actionable warning and keeps the original text and images for $case",
     async ({ raw, warningPattern, remedyPattern, fallsBackTo }) => {
       const { handlers, configPath } = setupExtension(raw);
       const fetchMock = stubSuccessfulFetch("should not be called");
+      const caption = { type: "text", text: "Context between the images" };
 
       const result = await handlers.get("tool_result")?.({
         toolName: "read",
-        content: [IMAGE_BLOCK, SECOND_BLOCK],
+        content: [IMAGE_BLOCK, "malformed", caption, { type: "text" }, SECOND_BLOCK],
       }, zaiContext());
 
       const [warningBlock, ...preserved] = result.content;
@@ -130,8 +131,7 @@ describe("malformed config warnings", () => {
       expect(warningBlock.text).toMatch(warningPattern);
       expect(warningBlock.text).toMatch(remedyPattern);
 
-      // The original images must survive untouched so the user can still see them.
-      expect(preserved).toEqual([IMAGE_BLOCK, SECOND_BLOCK]);
+      expect(preserved).toEqual([IMAGE_BLOCK, caption, SECOND_BLOCK]);
 
       // A malformed config must warn first, never spend a vision API call.
       expect(fetchMock).not.toHaveBeenCalled();
