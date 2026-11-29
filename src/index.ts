@@ -796,20 +796,19 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
       if (!images.length) return;
       const skippedCount = Math.max(0, totalImages - images.length);
 
-      const originalImages = content.filter(
-        (block: unknown) => isContentBlock(block) && (block.type === "image" || block.type === "image_url"),
-      );
+      const fallback = (text: string) => ({
+        content: [
+          { type: "text" as const, text },
+          ...content.filter((block: unknown) =>
+            isContentBlock(block) &&
+            ((block.type === "text" && typeof block.text === "string") ||
+              extractImageFromBlock(block) !== null),
+          ),
+        ],
+      });
 
       if (configWarning) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: `[glm-vision config warning: ${configWarning}]`,
-            },
-            ...originalImages,
-          ],
-        };
+        return fallback(`[glm-vision config warning: ${configWarning}]`);
       }
 
       const prompt = getActivePrompt(config);
@@ -841,15 +840,9 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
       }
 
       if (!apiKey) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: "[glm-vision error: no zai API key found. Authenticate or configure the zai provider in Pi, then retry the read.]",
-            },
-            ...originalImages,
-          ],
-        };
+        return fallback(
+          "[glm-vision error: no zai API key found. Authenticate or configure the zai provider in Pi, then retry the read.]",
+        );
       }
 
       try {
@@ -881,15 +874,7 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
           ],
         };
       } catch (err: any) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: `[glm-vision error: ${err.message}]`,
-            },
-            ...originalImages,
-          ],
-        };
+        return fallback(`[glm-vision error: ${err.message}]`);
       }
     });
 

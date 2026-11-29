@@ -185,16 +185,23 @@ describe("vision API", () => {
 });
 
 describe("extension behavior", () => {
-  it("falls back to original image when GLM API fails", async () => {
+  const before = { type: "text", text: "Read context before image" };
+  const imageBlock = { type: "image", data: "abc", mediaType: "image/png" };
+  const after = { type: "text", text: "Read context after image" };
+  const mixedRead = {
+    toolName: "read",
+    content: [null, before, { type: "text", text: 42 }, imageBlock, { type: "image" }, after, []],
+  };
+
+  it("keeps original text and image in order when the GLM API fails", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({ ok: false, status: 500, text: async () => "upstream down" })),
     );
     const { handlers } = setupExtension();
-    const imageBlock = { type: "image", data: "abc", mediaType: "image/png" };
 
     const result = await handlers.get("tool_result")?.(
-      { toolName: "read", content: [imageBlock] },
+      mixedRead,
       {
         model: { provider: "zai" },
         modelRegistry: { getApiKeyForProvider: vi.fn(async () => "secret") },
@@ -206,29 +213,54 @@ describe("extension behavior", () => {
         type: "text",
         text: "[glm-vision error: Z.AI service error (HTTP 500). Retried automatically; try again later if it persists: upstream down]",
       },
+      before,
       imageBlock,
+      after,
     ]);
   });
 
-  it("processes a valid image in a tool result containing malformed blocks", async () => {
+  it("keeps original text and image in order when there is no API key", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { handlers } = setupExtension();
+
+    const result = await handlers.get("tool_result")?.(mixedRead, {
+      model: { provider: "zai" },
+      modelRegistry: { getApiKeyForProvider: vi.fn(async () => undefined) },
+    });
+
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: "[glm-vision error: no zai API key found. Authenticate or configure the zai provider in Pi, then retry the read.]",
+      },
+      before,
+      imageBlock,
+      after,
+    ]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("replaces mixed read content with only the fresh or cached description on success", async () => {
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => ({
       ok: true,
       json: async () => ({ choices: [{ message: { content: "image description" } }] }),
     }));
     vi.stubGlobal("fetch", fetchMock);
     const { handlers } = setupExtension();
-    const imageBlock = { type: "image", data: "abc", mediaType: "image/png" };
+    const ctx = {
+      model: { provider: "zai" },
+      modelRegistry: { getApiKeyForProvider: vi.fn(async () => "secret") },
+    };
 
-    const result = await handlers.get("tool_result")?.(
-      { toolName: "read", content: [null, "malformed", 12, [], imageBlock] },
-      {
-        model: { provider: "zai" },
-        modelRegistry: { getApiKeyForProvider: vi.fn(async () => "secret") },
-      },
-    );
+    const result = await handlers.get("tool_result")?.(mixedRead, ctx);
 
     expect(result.content).toEqual([
       { type: "text", text: "[glm-vision: glm-4.6v | images: 1]\n\nimage description" },
+    ]);
+    const cached = await handlers.get("tool_result")?.(mixedRead, ctx);
+    expect(cached.content).toEqual([
+      { type: "text", text: "[glm-vision: glm-4.6v, prompt=default, cache hit]\n\nimage description" },
     ]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const requestInit = fetchMock.mock.calls[0][1];
