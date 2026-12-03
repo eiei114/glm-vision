@@ -12,7 +12,9 @@ import {
   extractImage,
   hasImageContent,
   loadConfig,
+  makeCacheEntry,
   normalizeRequestTimeoutMs,
+  saveCache,
   saveConfig,
 } from "../src/index";
 
@@ -470,5 +472,108 @@ describe("extension behavior", () => {
       "glm-vision:mode requires the Pi TUI. In non-interactive mode use /glm-vision mode <preset>.",
       "warning",
     );
+  });
+});
+
+describe("previously untested colon commands", () => {
+  function seedCacheEntry(cachePath: string, key: string, description: string) {
+    const cache = fs.existsSync(cachePath)
+      ? JSON.parse(fs.readFileSync(cachePath, "utf-8"))
+      : { version: 1, entries: {} };
+    cache.entries[key] = makeCacheEntry(
+      [{ base64: "c2VlZGVk", mediaType: "image/png" }],
+      DEFAULT_CONFIG.model,
+      "describe it",
+      "default",
+      description,
+    );
+    saveCache(cache, cachePath);
+  }
+
+  it("cache-status reports ON with the entry count, configured max, and cache path", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { commands, cachePath } = setupExtension();
+    seedCacheEntry(cachePath, "seed", "seeded description");
+    const notify = vi.fn();
+
+    await commands.get("glm-vision:cache-status")?.handler("", { ui: { notify } });
+
+    expect(notify).toHaveBeenLastCalledWith(
+      `glm-vision cache: ON, 1 entries, max ${DEFAULT_CONFIG.cacheMaxEntries}\n${cachePath}`,
+      "info",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("cache-status reports OFF with the configured cacheMaxEntries", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const configPath = tempConfigPath();
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, JSON.stringify({ cacheEnabled: false, cacheMaxEntries: 7 }));
+    const { commands, cachePath } = setupExtension(configPath);
+    seedCacheEntry(cachePath, "seed-a", "first seeded description");
+    seedCacheEntry(cachePath, "seed-b", "second seeded description");
+    const notify = vi.fn();
+
+    await commands.get("glm-vision:cache-status")?.handler("", { ui: { notify } });
+
+    expect(notify).toHaveBeenLastCalledWith(
+      `glm-vision cache: OFF, 2 entries, max 7\n${cachePath}`,
+      "info",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown cache subcommand through the legacy space form", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { commands } = setupExtension();
+    const notify = vi.fn();
+
+    await commands.get("glm-vision")?.handler("cache bogus", { ui: { notify } });
+
+    expect(notify).toHaveBeenLastCalledWith(
+      "Unknown cache command. Try /glm-vision:cache-status, /glm-vision:cache-clear, /glm-vision:cache-on, or /glm-vision:cache-off.",
+      "error",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("on re-enables image description and persists enabled: true", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { commands, configPath } = setupExtension();
+    const notify = vi.fn();
+    const ctx = { ui: { notify } };
+
+    await commands.get("glm-vision:off")?.handler("", ctx);
+    expect(loadConfig(configPath).enabled).toBe(false);
+
+    await commands.get("glm-vision:on")?.handler("", ctx);
+
+    expect(notify).toHaveBeenLastCalledWith(`glm-vision: ON (${DEFAULT_CONFIG.model})`, "info");
+    expect(loadConfig(configPath).enabled).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reset restores DEFAULT_CONFIG after a modified prompt, model, and timeout", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { commands, configPath } = setupExtension();
+    const notify = vi.fn();
+    const ctx = { ui: { notify } };
+
+    await commands.get("glm-vision:prompt-set")?.handler("Describe UI layout", ctx);
+    await commands.get("glm-vision:glm-4.6v-flash")?.handler("", ctx);
+    await commands.get("glm-vision:timeout")?.handler("180", ctx);
+    expect(loadConfig(configPath)).not.toEqual(DEFAULT_CONFIG);
+
+    await commands.get("glm-vision:reset")?.handler("", ctx);
+
+    expect(notify).toHaveBeenLastCalledWith("glm-vision: reset to defaults", "info");
+    expect(loadConfig(configPath)).toEqual(DEFAULT_CONFIG);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
