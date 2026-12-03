@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.14] - 2026-12-03
+
+### Documentation
+
+- List every registered colon command in the README command table and link the preset and model shortcuts to the `docs/usage.md` sections that document them.
+- Replace the dated pinning heads-up with a one-line rule that the pinned version must already be published, and drop the template setup checklist from the Maintainer docs.
+- Add `tests/readme-commands.test.ts` so the README table and the registered aliases cannot drift apart again.
+
 ## [1.4.13] - 2026-11-15
 
 ### Fixed

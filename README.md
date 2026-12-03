@@ -34,10 +34,10 @@ pi install npm:glm-vision
 Pin a specific version when you want reproducible installs:
 
 ```bash
-pi install npm:glm-vision@1.4.13
+pi install npm:glm-vision@1.4.14
 ```
 
-> **Heads-up before pinning:** `1.4.13` reaches npm only after a maintainer runs the `Auto Release` workflow for the version that landed on `main`. Until that workflow runs, `glm-vision@1.4.12` stays the newest published version, so the unpinned install above still gives you `1.4.12` and the pinned command fails with `E404`. Check the published versions on [npm](https://www.npmjs.com/package/glm-vision) before pinning.
+The pinned version must already be published on [npm](https://www.npmjs.com/package/glm-vision).
 
 Install into the current project instead of your user Pi settings:
 
@@ -85,12 +85,20 @@ Command examples:
 | `/glm-vision:status` | Show status, model, prompt mode, and cache stats. |
 | `/glm-vision:on` | Enable image description. |
 | `/glm-vision:off` | Disable image description. |
+| `/glm-vision:check` | Probe z.ai Coding Plan model availability. |
+| `/glm-vision:reset` | Reset model, prompt mode, and cache settings. |
+| `/glm-vision:prompt` | Show active prompt text. |
+| `/glm-vision:prompt-set` | Save and use a custom prompt. |
 | `/glm-vision:model` | Open a TUI picker to switch vision models. |
 | `/glm-vision:mode` | Open a TUI picker to switch prompt presets. |
 | `/glm-vision:cache-status` | Show cache status. |
+| `/glm-vision:cache-on` | Enable response cache. |
+| `/glm-vision:cache-off` | Disable response cache. |
+| `/glm-vision:cache-clear` | Clear cached responses. |
+| `/glm-vision:cache-max` | Set maximum cache entries. |
 | `/glm-vision:timeout` | Show or set the Z.AI request timeout in seconds. |
 
-Legacy space forms such as `/glm-vision on` and `/glm-vision glm-4.6v` remain available for compatibility. More details, including presets, configuration, and troubleshooting, live in [`docs/usage.md`](docs/usage.md).
+Preset shortcuts (`/glm-vision:ocr`) and model shortcuts (`/glm-vision:glm-4.6v`) are registered too: see [Commands](docs/usage.md#commands), [Prompt presets](docs/usage.md#prompt-presets), and [Available vision models](docs/usage.md#available-vision-models) in [`docs/usage.md`](docs/usage.md). Legacy space forms such as `/glm-vision on` and `/glm-vision glm-4.6v` remain available for compatibility, and configuration and troubleshooting live there as well.
 
 ## Package contents
 
@@ -136,7 +144,6 @@ See [`docs/release.md`](docs/release.md) and [`RELEASE.md`](RELEASE.md) for the 
 ## Maintainer docs
 
 - [`docs/examples.md`](docs/examples.md) — usage examples
-- [`docs/template-checklist.md`](docs/template-checklist.md) — Pi extension template alignment checklist
 
 ## Security
 
