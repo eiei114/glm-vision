@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.15] - 2026-12-04
+
+### Fixed
+
+- Report the value actually stored in the invalid-`maxImages` config warning (e.g. `Using 1.` for `0`, `Using 2.` for `2.9`) instead of always naming the default `4`; non-number values still report the default. Add regression cases in `tests/config-warning.test.ts` asserting the warning text and the resolved `maxImages` agree.
+
 ## [1.4.14] - 2026-12-03
 
 ### Documentation

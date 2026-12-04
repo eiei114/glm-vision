@@ -204,7 +204,7 @@ function normalizeConfig(raw: Partial<VisionConfig>, warnings: string[] = []): V
     const normalized = normalizeMaxImages(raw.maxImages);
     config.maxImages = normalized;
     if (raw.maxImages !== normalized) {
-      warnings.push(`maxImages must be a positive integer. Using ${DEFAULT_MAX_IMAGES}.`);
+      warnings.push(`maxImages must be a positive integer. Using ${normalized}.`);
     }
   }
 
