@@ -195,6 +195,28 @@ describe("malformed config warnings", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { input: 0, expected: 1 },
+    { input: -5, expected: 1 },
+    { input: 2.9, expected: 2 },
+    { input: "many", expected: 4 },
+    { input: null, expected: 4 },
+  ])("reports the effective maxImages for $input (used: $expected)", async ({ input, expected }) => {
+    const { commands, configPath } = setupExtension(JSON.stringify({ maxImages: input }));
+    const fetchMock = stubSuccessfulFetch("should not be called");
+    const notify = vi.fn();
+
+    await commands.get("glm-vision:status")?.handler("", { ui: { notify } });
+
+    const [text, level] = notify.mock.lastCall ?? [];
+    const resolved = loadConfig(configPath).maxImages;
+    expect(resolved).toBe(expected);
+    expect(text).toContain(`maxImages: ${expected}`);
+    expect(level).toBe("warning");
+    expect(text).toContain(`maxImages must be a positive integer. Using ${resolved}.`);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("clears the warning after session_start reloads a repaired config", async () => {
     const { handlers, commands, configPath } = setupExtension("{ broken");
     const fetchMock = stubSuccessfulFetch("a repaired description");
