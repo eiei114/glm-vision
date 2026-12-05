@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.16] - 2026-12-05
+
+### Fixed
+
+- Keep truncated Z.AI error text well-formed: `explainHttpError` (500 characters) and the `/glm-vision:check` probe line (160 characters) now drop an emoji or other supplementary character whole when the cutoff would split its surrogate pair, instead of emitting a lone half-character. ASCII truncation budgets and whitespace collapsing are unchanged; regression cases added in `tests/http-retry.test.ts` and `tests/check-command.test.ts`.
+
 ## [1.4.15] - 2026-12-04
 
 ### Fixed

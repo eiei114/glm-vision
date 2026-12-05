@@ -556,8 +556,15 @@ function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
 }
 
+/** Slice to at most `maxChars` UTF-16 units, dropping a trailing lone high surrogate. */
+function truncateWellFormed(text: string, maxChars: number): string {
+  const sliced = text.slice(0, maxChars);
+  const last = sliced.charCodeAt(sliced.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? sliced.slice(0, -1) : sliced;
+}
+
 function explainHttpError(status: number, body: string, model: string): string {
-  const detail = body ? `: ${body.slice(0, 500)}` : "";
+  const detail = body ? `: ${truncateWellFormed(body, 500)}` : "";
 
   if (status === 401 || status === 403) {
     return `Z.AI rejected the zai API key (HTTP ${status}). Reauthenticate or update the zai provider API key in Pi${detail}`;
@@ -739,7 +746,7 @@ async function checkModelAvailability(
     }
 
     const text = await res.text();
-    const firstLine = text.replace(/\s+/g, " ").trim().slice(0, 160);
+    const firstLine = truncateWellFormed(text.replace(/\s+/g, " ").trim(), 160);
     return {
       model,
       ok: false,

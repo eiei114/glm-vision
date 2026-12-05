@@ -231,6 +231,32 @@ describe("error body parsing", () => {
     expect(error.message).toContain(`: ${"x".repeat(500)}`);
     expect(error.message).not.toContain("x".repeat(501));
   });
+
+  it("drops an emoji whole when the 500-character cutoff lands inside its surrogate pair", async () => {
+    // The high surrogate sits at index 499, so a plain slice(0, 500) would
+    // keep a lone high surrogate and emit a broken half-character.
+    const body = `${"x".repeat(499)}🚀tail`;
+    stubStatusSequence([400], body);
+
+    const error = await captureError(runDescribe());
+
+    expect(error.message.isWellFormed()).toBe(true);
+    expect(error.message.endsWith(`: ${"x".repeat(499)}`)).toBe(true);
+    expect(error.message).not.toContain("🚀");
+    expect(error.message).not.toContain("tail");
+  });
+
+  it("keeps an emoji whole when it fits inside the 500-character budget", async () => {
+    // The pair occupies indices 498-499, exactly filling the budget.
+    const body = `${"x".repeat(498)}🚀tail`;
+    stubStatusSequence([400], body);
+
+    const error = await captureError(runDescribe());
+
+    expect(error.message.isWellFormed()).toBe(true);
+    expect(error.message.endsWith(`: ${"x".repeat(498)}🚀`)).toBe(true);
+    expect(error.message).not.toContain("tail");
+  });
 });
 
 describe("timeout and cancellation", () => {

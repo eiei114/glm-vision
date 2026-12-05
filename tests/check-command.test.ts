@@ -290,6 +290,37 @@ describe("check with a zai API key", () => {
     expect(reportOf(notify)).not.toContain("END-MARKER");
   });
 
+  it("drops an emoji whole when the 160-character cutoff lands inside its surrogate pair", async () => {
+    // The high surrogate sits at index 159, so a plain slice(0, 160) would
+    // keep a lone high surrogate in the report line.
+    const body = `${"x".repeat(159)}🚀tail`;
+    stubFetch(() => errorResponse(500, body));
+    const { commands } = setupExtension();
+    const { ctx, notify } = keyedCtx();
+
+    await commands.get("glm-vision")?.handler("check glm-4.6v", ctx);
+
+    const report = reportOf(notify);
+    expect(report.isWellFormed()).toBe(true);
+    expect(report).toBe(`${REPORT_PREFIX}NO glm-4.6v: ${"x".repeat(159)} (500)`);
+    expect(report).not.toContain("🚀");
+  });
+
+  it("keeps an emoji whole at the 160-character boundary with whitespace collapsing unchanged", async () => {
+    // Collapsed: 157 x + " " + pair = exactly 160 units, so the pair survives.
+    const body = `${"x".repeat(157)}\n 🚀 tail`;
+    stubFetch(() => errorResponse(500, body));
+    const { commands } = setupExtension();
+    const { ctx, notify } = keyedCtx();
+
+    await commands.get("glm-vision")?.handler("check glm-4.6v", ctx);
+
+    const report = reportOf(notify);
+    expect(report.isWellFormed()).toBe(true);
+    expect(report).toBe(`${REPORT_PREFIX}NO glm-4.6v: ${"x".repeat(157)} 🚀 (500)`);
+    expect(report).not.toContain("tail");
+  });
+
   it("falls back to a generic message when a thrown error carries none", async () => {
     const fetchMock = stubFetch(() => {
       throw { message: "" };
