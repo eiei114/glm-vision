@@ -622,4 +622,35 @@ describe("previously untested colon commands", () => {
     expect(loadConfig(configPath)).toEqual(DEFAULT_CONFIG);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("rejects an unknown model via /glm-vision:model", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { commands, configPath } = setupExtension();
+    const notify = vi.fn();
+
+    await commands.get("glm-vision:model")?.handler("not-a-model", { ui: { notify } });
+
+    expect(notify).toHaveBeenLastCalledWith(
+      `Unknown model. Available: ${MODELS.join(", ")}`,
+      "error",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown prompt mode via /glm-vision:mode", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { commands, configPath } = setupExtension();
+    const notify = vi.fn();
+
+    await commands.get("glm-vision:mode")?.handler("not-a-preset", { ui: { notify } });
+
+    expect(notify).toHaveBeenLastCalledWith(
+      `Unknown prompt mode. Available: ${PRESET_NA...`, // TODO: complete available presets list
+      "error",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
 });
