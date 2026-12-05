@@ -18,6 +18,13 @@ import {
   saveConfig,
 } from "../src/index";
 
+// Wrap the real fs functions so failure-injection tests can mock single calls
+// (the node:fs ESM namespace itself cannot be spied on).
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, renameSync: vi.fn(actual.renameSync), writeFileSync: vi.fn(actual.writeFileSync) };
+});
+
 const tempDirs: string[] = [];
 
 function tempConfigPath() {
@@ -108,6 +115,45 @@ describe("config", () => {
     saveConfig({ model: "glm-4.6v", requestTimeoutMs: 180_000 }, configPath);
 
     expect(loadConfig(configPath)).toMatchObject({ ...DEFAULT_CONFIG, requestTimeoutMs: 180_000 });
+  });
+
+  it("writes the exact pretty-printed JSON of the normalized config", () => {
+    const configPath = tempConfigPath();
+    saveConfig({ ...DEFAULT_CONFIG }, configPath);
+
+    expect(fs.readFileSync(configPath, "utf-8")).toBe(JSON.stringify(DEFAULT_CONFIG, null, 2));
+  });
+
+  it("keeps the previous config readable when the rename step fails", () => {
+    const configPath = tempConfigPath();
+    saveConfig({ model: "glm-4.6v-flash", enabled: false, cacheMaxEntries: 7 }, configPath);
+    vi.mocked(fs.renameSync).mockImplementationOnce(() => {
+      throw new Error("rename failed");
+    });
+
+    expect(() => saveConfig({ ...DEFAULT_CONFIG }, configPath)).toThrow("rename failed");
+
+    expect(loadConfig(configPath)).toMatchObject({
+      model: "glm-4.6v-flash",
+      enabled: false,
+      cacheMaxEntries: 7,
+    });
+    expect(fs.readdirSync(path.dirname(configPath)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("removes the temp file and keeps the previous config when the write step fails", () => {
+    const configPath = tempConfigPath();
+    saveConfig({ model: "glm-4.6v-flash" }, configPath);
+    const realWriteFileSync = vi.mocked(fs.writeFileSync).getMockImplementation()!;
+    vi.mocked(fs.writeFileSync).mockImplementationOnce((file, _data) => {
+      realWriteFileSync(file, "{ truncated");
+      throw new Error("disk full");
+    });
+
+    expect(() => saveConfig({ ...DEFAULT_CONFIG }, configPath)).toThrow("disk full");
+
+    expect(loadConfig(configPath).model).toBe("glm-4.6v-flash");
+    expect(fs.readdirSync(path.dirname(configPath)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
   it("normalizes invalid request timeouts to the default and clamps out-of-range values", () => {

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.17] - 2026-12-05
+
+### Fixed
+
+- Write the config and response cache through a sibling temp file and rename (`writeJsonAtomically`) so a failure mid-write can no longer truncate `~/.pi/glm-vision.json` or `~/.pi/glm-vision-cache.json` into a 0-byte or half-written file that silently resets settings or drops the whole cache. On-disk JSON content is unchanged, a failed write removes its temp file, and a failing cache write still returns the vision description. Regression cases added in `tests/index.test.ts` and `tests/response-cache.test.ts`.
+
 ## [1.4.16] - 2026-12-05
 
 ### Fixed

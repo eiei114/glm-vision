@@ -256,10 +256,33 @@ export function loadConfig(configPath = getConfigPath()): VisionConfig {
   return loadConfigResult(configPath).config;
 }
 
+let tempWriteCounter = 0;
+
+/**
+ * Persist JSON through a sibling temp file and rename so a failed write
+ * cannot truncate the target. The temp file lives in the same directory
+ * so the rename cannot cross a device boundary, and it is removed when
+ * the write or rename fails.
+ */
+function writeJsonAtomically(file: string, value: unknown) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tempPath = `${file}.${process.pid}-${tempWriteCounter++}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, JSON.stringify(value, null, 2));
+    fs.renameSync(tempPath, file);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tempPath);
+    } catch {
+      // Temp file may not exist if the write failed before creating it.
+    }
+    throw err;
+  }
+}
+
 /** Persist glm-vision config to the path returned by {@link getConfigPath}. */
 export function saveConfig(c: VisionConfig, configPath = getConfigPath()) {
-  fs.mkdirSync(path.dirname(configPath), { recursive: true });
-  fs.writeFileSync(configPath, JSON.stringify(normalizeConfig(c), null, 2));
+  writeJsonAtomically(configPath, normalizeConfig(c));
 }
 
 // -- Cache ------------------------------------------------------
@@ -286,8 +309,7 @@ export function loadCache(cachePath = getCachePath()): CacheFile {
 }
 
 export function saveCache(cache: CacheFile, cachePath = getCachePath()) {
-  fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-  fs.writeFileSync(cachePath, JSON.stringify(cache, null, 2));
+  writeJsonAtomically(cachePath, cache);
 }
 
 function hash(value: string | Buffer): string {
