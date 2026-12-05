@@ -14,6 +14,13 @@ import {
   saveCache,
 } from "../src/index";
 
+// Wrap the real fs functions so failure-injection tests can mock single calls
+// (the node:fs ESM namespace itself cannot be spied on).
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, renameSync: vi.fn(actual.renameSync) };
+});
+
 const tempDirs: string[] = [];
 
 function tempDir() {
@@ -429,6 +436,63 @@ describe("response cache", () => {
     fs.writeFileSync(cachePath, "not json");
     expect(() => loadCache(cachePath)).not.toThrow();
     expect(loadCache(cachePath)).toEqual({ version: 1, entries: {} });
+  });
+
+  it("saveCache creates missing parent directories and writes the exact pretty-printed JSON", () => {
+    const dir = tempDir();
+    const cachePath = path.join(dir, "nested", "deeper", "glm-vision-cache.json");
+    const cache = {
+      version: 1 as const,
+      entries: {
+        abc: makeCacheEntry([{ base64: "abc", mediaType: "image/png" }], "glm-4.6v", "describe", "default", "seeded"),
+      },
+    };
+
+    saveCache(cache, cachePath);
+
+    expect(fs.readFileSync(cachePath, "utf-8")).toBe(JSON.stringify(cache, null, 2));
+  });
+
+  it("keeps the previous cache readable when the rename step fails", () => {
+    const dir = tempDir();
+    const cachePath = path.join(dir, "glm-vision-cache.json");
+    const entry = makeCacheEntry(
+      [{ base64: "abc", mediaType: "image/png" }],
+      "glm-4.6v",
+      "describe",
+      "default",
+      "seeded description",
+    );
+    saveCache({ version: 1, entries: { seeded: entry } }, cachePath);
+    vi.mocked(fs.renameSync).mockImplementationOnce(() => {
+      throw new Error("rename failed");
+    });
+
+    expect(() => saveCache({ version: 1, entries: {} }, cachePath)).toThrow("rename failed");
+
+    expect(loadCache(cachePath).entries).toEqual({ seeded: entry });
+    expect(fs.readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("still returns the description when the cache rename fails", async () => {
+    const description = "description despite rename failure";
+    const fetchMock = stubFetch([description]);
+    const { handlers, cachePath } = setupExtension();
+    vi.mocked(fs.renameSync).mockImplementationOnce(() => {
+      throw new Error("rename failed");
+    });
+
+    const result = await handlers.get("tool_result")?.(
+      { toolName: "read", content: [IMAGE_BLOCK] },
+      zaiContext(),
+    );
+
+    expect(result?.content).toEqual([
+      { type: "text", text: `[glm-vision: ${DEFAULT_CONFIG.model} | images: 1]\n\n${description}` },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(cachePath)).toBe(false);
+    expect(fs.readdirSync(path.dirname(cachePath)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
   it("pruneCache drops malformed rows before keeping the newest entries", () => {
