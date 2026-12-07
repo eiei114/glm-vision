@@ -1,8 +1,9 @@
+import { getEventListeners } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHECK_MODELS, createGlmVisionExtension } from "../src/index";
+import { CHECK_MODELS, createGlmVisionExtension, DEFAULT_REQUEST_TIMEOUT_MS } from "../src/index";
 
 /**
  * Contract cover for the `/glm-vision:check` branch of
@@ -22,6 +23,10 @@ import { CHECK_MODELS, createGlmVisionExtension } from "../src/index";
  *   `checkModelAvailability` returns `res.status` on success);
  * - a non-ok probe body is whitespace-collapsed and truncated to 160
  *   characters before it is shown, falling back to `statusText`;
+ * - each probe is bounded by the configured request timeout: a probe that
+ *   never answers renders `NO <model>: timed out after <N>s (no response)`
+ *   without a retry, while a caller abort renders
+ *   `NO <model>: Z.AI request was cancelled`;
  * - the whole report is delivered as `glm-vision Coding Plan check\n<lines>`
  *   at level `info`.
  *
@@ -332,5 +337,128 @@ describe("check with a zai API key", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenLastCalledWith(`${REPORT_PREFIX}NO glm-4.6v: request failed`, "info");
+  });
+});
+
+/** A probe that never answers until its per-probe signal aborts. */
+function hangUntilAborted(init?: RequestInit) {
+  const signal = init!.signal!;
+  return new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+}
+
+/** Like `stubFetch`, but the responder also sees the request init/signal. */
+function stubProbeFetch(respond: (model: string, init?: RequestInit) => any) {
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(init?.body as string);
+    return respond(body.model, init);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+describe("check probe deadline", () => {
+  it("reports a hung probe as a timeout while the other models keep their verdicts", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubProbeFetch((model, init) => {
+      if (model === "glm-4.6v-flash") return hangUntilAborted(init);
+      return model === "glm-4.6v" ? okResponse(200) : errorResponse(402, "over quota");
+    });
+    const { commands } = setupExtension();
+    const { ctx, notify } = keyedCtx();
+
+    const done = commands.get("glm-vision:check")?.handler("", ctx);
+    await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
+    await done;
+
+    expect(notify).toHaveBeenLastCalledWith(
+      `${REPORT_PREFIX}OK glm-4.6v: available (200)\n` +
+        `NO glm-4.6v-flash: timed out after ${DEFAULT_REQUEST_TIMEOUT_MS / 1000}s (no response)\n` +
+        "NO glm-4.6v-flashx: over quota (402)\n" +
+        "NO glm-5v-turbo: over quota (402)\n" +
+        "NO glm-4.5v: over quota (402)",
+      "info",
+    );
+    // One probe per model: the timed-out probe is not retried.
+    expect(fetchMock).toHaveBeenCalledTimes(CHECK_MODELS.length);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps the requested model order when an earlier probe times out after later ones resolve", async () => {
+    vi.useFakeTimers();
+    const caller = new AbortController();
+    stubProbeFetch((model, init) => (model === "hang-first" ? hangUntilAborted(init) : okResponse(200)));
+    const { commands } = setupExtension();
+    const { ctx, notify } = keyedCtx();
+    (ctx as any).signal = caller.signal;
+
+    const done = commands.get("glm-vision")?.handler("check hang-first, fast-second, mid-third", ctx);
+    // The fast probes resolve first; only the progress line is out so far.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notify).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
+    await done;
+
+    expect(notify).toHaveBeenLastCalledWith(
+      `${REPORT_PREFIX}NO hang-first: timed out after ${DEFAULT_REQUEST_TIMEOUT_MS / 1000}s (no response)\n` +
+        "OK fast-second: available (200)\n" +
+        "OK mid-third: available (200)",
+      "info",
+    );
+    // A timed-out probe leaves neither its timer nor a listener behind.
+    expect(vi.getTimerCount()).toBe(0);
+    expect(getEventListeners(caller.signal, "abort")).toHaveLength(0);
+  });
+
+  it("reports cancellation on a caller abort and leaves no listener on ctx.signal", async () => {
+    vi.useFakeTimers();
+    const caller = new AbortController();
+    const fetchMock = stubProbeFetch((_model, init) => hangUntilAborted(init));
+    const { commands } = setupExtension();
+    const { ctx, notify } = keyedCtx();
+    (ctx as any).signal = caller.signal;
+
+    const done = commands.get("glm-vision")?.handler("check glm-4.6v, glm-4.5v", ctx);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    caller.abort();
+    await done;
+
+    expect(notify).toHaveBeenLastCalledWith(
+      `${REPORT_PREFIX}NO glm-4.6v: Z.AI request was cancelled\nNO glm-4.5v: Z.AI request was cancelled`,
+      "info",
+    );
+    expect(reportOf(notify)).not.toContain("timed out");
+    expect(getEventListeners(caller.signal, "abort")).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("uses the timeout set via /glm-vision:timeout for the probe deadline", async () => {
+    vi.useFakeTimers();
+    stubProbeFetch((_model, init) => hangUntilAborted(init));
+    const { commands } = setupExtension();
+    const { ctx, notify } = keyedCtx();
+
+    await commands.get("glm-vision:timeout")?.handler("2", ctx);
+    expect(notify).toHaveBeenCalledWith("glm-vision request timeout -> 2s", "info");
+    notify.mockClear();
+
+    const done = commands.get("glm-vision:check")?.handler("glm-4.6v", ctx);
+    await vi.advanceTimersByTimeAsync(1_999);
+    // Still probing just before the configured 2s deadline.
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(PROGRESS_MESSAGE, "info");
+
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+
+    expect(notify).toHaveBeenLastCalledWith(
+      `${REPORT_PREFIX}NO glm-4.6v: timed out after 2s (no response)`,
+      "info",
+    );
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

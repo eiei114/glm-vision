@@ -745,8 +745,12 @@ async function checkModelAvailability(
   model: string,
   apiKey: string,
   signal?: AbortSignal,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
 ): Promise<{ model: string; ok: boolean; status?: number; message: string }> {
   const url = `${BASE_URL}/chat/completions`;
+  // Each probe gets its own deadline so one hung model cannot hold the
+  // whole Promise.all report; there is deliberately no retry here.
+  const { signal: probeSignal, cleanup } = createTimeoutSignal(signal, timeoutMs);
 
   try {
     const res = await fetch(url, {
@@ -760,7 +764,7 @@ async function checkModelAvailability(
         messages: [{ role: "user", content: "ping" }],
         max_tokens: 1,
       }),
-      signal,
+      signal: probeSignal,
     });
 
     if (res.ok) {
@@ -776,12 +780,27 @@ async function checkModelAvailability(
       message: firstLine || res.statusText || "unavailable",
     };
   } catch (err: any) {
+    // A caller abort and a probe timeout both reject with an AbortError,
+    // so the caller signal decides the verdict (same as fetchWithRetry).
+    if (signal?.aborted) {
+      return { model, ok: false, message: "Z.AI request was cancelled" };
+    }
+    if (err?.name === "AbortError" || /timed out/i.test(err?.message || "")) {
+      return { model, ok: false, message: `timed out after ${timeoutMs / 1000}s (no response)` };
+    }
     return { model, ok: false, message: err.message || "request failed" };
+  } finally {
+    cleanup();
   }
 }
 
-async function checkCodingPlanModels(models: string[], apiKey: string, signal?: AbortSignal): Promise<string> {
-  const results = await Promise.all(models.map((model) => checkModelAvailability(model, apiKey, signal)));
+async function checkCodingPlanModels(
+  models: string[],
+  apiKey: string,
+  signal?: AbortSignal,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<string> {
+  const results = await Promise.all(models.map((model) => checkModelAvailability(model, apiKey, signal, timeoutMs)));
 
   return results
     .map((result) => {
@@ -961,7 +980,12 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
         const modelsToCheck = customModels.length > 0 ? customModels : CHECK_MODELS;
 
         ctx.ui.notify("glm-vision check: probing z.ai Coding Plan models...", "info");
-        const report = await checkCodingPlanModels(modelsToCheck, apiKey, ctx.signal);
+        const report = await checkCodingPlanModels(
+          modelsToCheck,
+          apiKey,
+          ctx.signal,
+          config.requestTimeoutMs || DEFAULT_REQUEST_TIMEOUT_MS,
+        );
         ctx.ui.notify(`glm-vision Coding Plan check\n${report}`, "info");
         return;
       }

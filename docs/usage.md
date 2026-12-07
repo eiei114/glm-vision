@@ -43,8 +43,8 @@ Colon commands are the primary UX. Legacy `/glm-vision ...` space forms remain f
 | `/glm-vision:off` | Disable image description and forward images as-is. |
 | `/glm-vision:model` | Open a TUI picker to switch vision models (enables glm-vision on selection). |
 | `/glm-vision:mode` | Open a TUI picker to switch prompt presets. |
-| `/glm-vision:check` | Probe z.ai Coding Plan availability for known vision models. |
-| `/glm-vision:check <model>` | Probe a new candidate model before adding it. |
+| `/glm-vision:check` | Probe z.ai Coding Plan availability for known vision models. A probe with no answer within the request timeout is reported as a timeout, not retried. |
+| `/glm-vision:check <model>` | Probe a new candidate model before adding it, with the same per-probe request timeout. |
 | `/glm-vision:timeout` | Show the current Z.AI request timeout. |
 | `/glm-vision:timeout <seconds>` | Set the Z.AI request timeout (clamped to 1-600 seconds). |
 | `/glm-vision:glm-4.6v` | Shortcut to GLM-4.6V (default). |
@@ -102,6 +102,8 @@ z.ai Coding Plan availability can change as new GLM vision models roll out. Run:
 ```
 
 The command uses your existing zai provider API key and probes the known vision-model candidates. It reports which models are currently accepted by the Coding Plan API, so maintainers can quickly decide whether `MODELS` and docs need an update.
+
+Each model is probed once with its own deadline, set by the request timeout (`/glm-vision:timeout <seconds>`, default 30s). A probe that gets no answer within that timeout is reported as `NO <model>: timed out after <N>s (no response)` rather than retried, so every model gets a verdict in bounded time. Aborting the session while probes are running reports cancellation instead of a timeout.
 
 To test a newly announced model before editing the extension, pass it explicitly:
 
