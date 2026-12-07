@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.18] - 2026-12-07
+
+### Fixed
+
+- Bound each `/glm-vision:check` model probe with its own deadline through `createTimeoutSignal` and the configured request timeout (`/glm-vision:timeout`, default 30s), so a connection that never answers can no longer hang the whole report. A timed-out probe reports `NO <model>: timed out after <N>s (no response)` without retrying, other models keep their verdicts and requested order, and a caller abort still reports cancellation. Regression cases added in `tests/check-command.test.ts`; `docs/usage.md` documents the timeout verdict.
+
 ## [1.4.17] - 2026-12-05
 
 ### Fixed
