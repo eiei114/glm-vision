@@ -581,9 +581,58 @@ describe("previously untested colon commands", () => {
     await commands.get("glm-vision")?.handler("cache bogus", { ui: { notify } });
 
     expect(notify).toHaveBeenLastCalledWith(
-      "Unknown cache command. Try /glm-vision:cache-status, /glm-vision:cache-clear, /glm-vision:cache-on, or /glm-vision:cache-off.",
+      "Unknown cache command. Try /glm-vision:cache-status, /glm-vision:cache-clear, /glm-vision:cache-max, /glm-vision:cache-on, or /glm-vision:cache-off.",
       "error",
     );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("cache help lists every registered cache command", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { commands } = setupExtension();
+    const notify = vi.fn();
+
+    await commands.get("glm-vision")?.handler("cache bogus", { ui: { notify } });
+
+    const message = String(notify.mock.lastCall?.[0]);
+    const cacheAliases = COLON_COMMAND_ALIASES.filter((alias) => alias.command.startsWith("cache "));
+    expect(cacheAliases.length).toBeGreaterThan(0);
+    for (const alias of cacheAliases) {
+      expect(message).toContain(`/${alias.name}`);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid cache-max input without changing cacheMaxEntries", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const configPath = tempConfigPath();
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, JSON.stringify({ cacheMaxEntries: 7 }));
+    const { commands, cachePath } = setupExtension(configPath);
+    seedCacheEntry(cachePath, "seed", "seeded description");
+    const notify = vi.fn();
+
+    for (const invalid of ["0", "-3", "1.5", "many", ""]) {
+      await commands.get("glm-vision:cache-max")?.handler(invalid, { ui: { notify } });
+
+      expect(notify).toHaveBeenLastCalledWith(
+        "Usage: /glm-vision:cache-max <positive integer>",
+        "error",
+      );
+      expect(loadConfig(configPath).cacheMaxEntries).toBe(7);
+    }
+
+    // The legacy space form reports the same usage error for a missing value.
+    await commands.get("glm-vision")?.handler("cache max", { ui: { notify } });
+    expect(notify).toHaveBeenLastCalledWith(
+      "Usage: /glm-vision:cache-max <positive integer>",
+      "error",
+    );
+
+    expect(loadConfig(configPath).cacheMaxEntries).toBe(7);
+    expect(JSON.parse(fs.readFileSync(cachePath, "utf-8")).entries.seed).toBeDefined();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

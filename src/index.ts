@@ -1161,7 +1161,7 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
           return;
         }
         ctx.ui.notify(
-          'Unknown cache command. Try /glm-vision:cache-status, /glm-vision:cache-clear, /glm-vision:cache-on, or /glm-vision:cache-off.',
+          'Unknown cache command. Try /glm-vision:cache-status, /glm-vision:cache-clear, /glm-vision:cache-max, /glm-vision:cache-on, or /glm-vision:cache-off.',
           "error",
         );
         return;

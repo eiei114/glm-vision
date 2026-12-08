@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.19] - 2026-12-08
+
+### Fixed
+
+- List `/glm-vision:cache-max` in the unknown-cache-subcommand help so a mistyped `cache` subcommand names every registered cache command instead of hiding the max-entries one. Invalid `cache max` input (`0`, a negative number, a non-integer, or a missing value) still reports `Usage: /glm-vision:cache-max <positive integer>` and leaves `cacheMaxEntries` and the cache file untouched; regression cases added in `tests/index.test.ts`.
+
 ## [1.4.18] - 2026-12-07
 
 ### Fixed
