@@ -7,10 +7,13 @@ import {
   DEFAULT_CONFIG,
   MAX_REQUEST_TIMEOUT_MS,
   MIN_REQUEST_TIMEOUT_MS,
+  MODELS,
+  PRESET_NAMES,
   createGlmVisionExtension,
   describeImage,
   extractImage,
   hasImageContent,
+  loadCache,
   loadConfig,
   makeCacheEntry,
   normalizeRequestTimeoutMs,
@@ -522,6 +525,11 @@ describe("extension behavior", () => {
 });
 
 describe("previously untested colon commands", () => {
+  function seedConfigFile(configPath: string, raw: Record<string, unknown>) {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, JSON.stringify(raw));
+  }
+
   function seedCacheEntry(cachePath: string, key: string, description: string) {
     const cache = fs.existsSync(cachePath)
       ? JSON.parse(fs.readFileSync(cachePath, "utf-8"))
@@ -669,6 +677,91 @@ describe("previously untested colon commands", () => {
 
     expect(notify).toHaveBeenLastCalledWith("glm-vision: reset to defaults", "info");
     expect(loadConfig(configPath)).toEqual(DEFAULT_CONFIG);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown model name and leaves the stored config untouched", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const configPath = tempConfigPath();
+    seedConfigFile(configPath, { model: "glm-4.6v-flash", promptMode: "ocr", enabled: false });
+    const { commands } = setupExtension(configPath);
+    const notify = vi.fn();
+    const configBefore = loadConfig(configPath);
+
+    await commands.get("glm-vision:model")?.handler("not-a-model", { ui: { notify } });
+
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenLastCalledWith(`Unknown model. Available: ${MODELS.join(", ")}`, "error");
+    expect(loadConfig(configPath)).toEqual(configBefore);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown prompt mode and leaves the stored config untouched", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const configPath = tempConfigPath();
+    seedConfigFile(configPath, { model: "glm-4.6v-flashx", promptMode: "brief" });
+    const { commands } = setupExtension(configPath);
+    const notify = vi.fn();
+    const configBefore = loadConfig(configPath);
+
+    await commands.get("glm-vision:mode")?.handler("not-a-preset", { ui: { notify } });
+
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenLastCalledWith(
+      `Unknown prompt mode. Available: ${PRESET_NAMES.join(", ")}`,
+      "error",
+    );
+    expect(loadConfig(configPath)).toEqual(configBefore);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  // More entries are seeded than any rejected maximum, so an unexpected prune
+  // would drop entries and fail the assertion below.
+  it.each(["0", "-5", "2.5"])(
+    "rejects cache-max %s without changing cacheMaxEntries or pruning the cache",
+    async (invalidMax) => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      const configPath = tempConfigPath();
+      seedConfigFile(configPath, { cacheMaxEntries: 7 });
+      const { commands, cachePath } = setupExtension(configPath);
+      const seededKeys = ["seed-a", "seed-b", "seed-c"];
+      for (const key of seededKeys) {
+        seedCacheEntry(cachePath, key, `seeded ${key} description`);
+      }
+      const notify = vi.fn();
+      const configBefore = loadConfig(configPath);
+
+      await commands.get("glm-vision:cache-max")?.handler(invalidMax, { ui: { notify } });
+
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenLastCalledWith("Usage: /glm-vision:cache-max <positive integer>", "error");
+      expect(loadConfig(configPath).cacheMaxEntries).toBe(7);
+      expect(loadConfig(configPath)).toEqual(configBefore);
+      expect(Object.keys(loadCache(cachePath).entries).sort()).toEqual([...seededKeys].sort());
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects an unrecognised command through the legacy space form", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const configPath = tempConfigPath();
+    seedConfigFile(configPath, { model: "glm-5v-turbo", promptMode: "code" });
+    const { commands } = setupExtension(configPath);
+    const notify = vi.fn();
+    const configBefore = loadConfig(configPath);
+
+    await commands.get("glm-vision")?.handler("definitely not a command", { ui: { notify } });
+
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenLastCalledWith(
+      "Unknown command: definitely not a command. Try /glm-vision:model, /glm-vision:mode, or /glm-vision:status.",
+      "error",
+    );
+    expect(loadConfig(configPath)).toEqual(configBefore);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
