@@ -9,6 +9,7 @@ import {
   MIN_REQUEST_TIMEOUT_MS,
   MODELS,
   PRESET_NAMES,
+  PRESET_PROMPTS,
   createGlmVisionExtension,
   describeImage,
   extractImage,
@@ -764,4 +765,76 @@ describe("previously untested colon commands", () => {
     expect(loadConfig(configPath)).toEqual(configBefore);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+});
+
+describe("/glm-vision:prompt shows the active prompt text", () => {
+  it("reports the default preset prompt text when no prompt is configured", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const configPath = tempConfigPath();
+    const { commands } = setupExtension(configPath);
+    const notify = vi.fn();
+
+    await commands.get("glm-vision:prompt")?.handler("", { ui: { notify } });
+
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenLastCalledWith(PRESET_PROMPTS.default, "info");
+    // Showing the active prompt is read-only: no config file is written.
+    expect(fs.existsSync(configPath)).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reports the custom prompt text after it is saved", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const configPath = tempConfigPath();
+    const { commands } = setupExtension(configPath);
+    const notify = vi.fn();
+    const ctx = { ui: { notify } };
+    const customPrompt = "List only the visible button labels, one per line.";
+
+    await commands.get("glm-vision:prompt-set")?.handler(customPrompt, ctx);
+    expect(notify).toHaveBeenLastCalledWith("glm-vision prompt: custom prompt saved", "info");
+    expect(loadConfig(configPath)).toMatchObject({ promptMode: "custom", prompt: customPrompt });
+
+    await commands.get("glm-vision:prompt")?.handler("", ctx);
+    expect(notify).toHaveBeenLastCalledWith(customPrompt, "info");
+    expect(notify.mock.lastCall?.[0]).not.toBe(PRESET_PROMPTS.default);
+
+    // The legacy space form reports the same active text.
+    await commands.get("glm-vision")?.handler("prompt", ctx);
+    expect(notify).toHaveBeenLastCalledWith(customPrompt, "info");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  // A custom prompt is saved first so each preset switch has to drop it
+  // before the reported text can match the preset.
+  it.each(PRESET_NAMES)(
+    "reports the %s preset prompt text after switching to that preset",
+    async (preset) => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      const configPath = tempConfigPath();
+      const { commands } = setupExtension(configPath);
+      const notify = vi.fn();
+      const ctx = { ui: { notify } };
+
+      await commands.get("glm-vision:prompt-set")?.handler("Describe only the diagram arrows.", ctx);
+      await commands.get("glm-vision:mode")?.handler(preset, ctx);
+      expect(notify).toHaveBeenLastCalledWith(`glm-vision prompt mode -> ${preset}`, "info");
+      expect(loadConfig(configPath)).toMatchObject({ promptMode: preset });
+      expect(loadConfig(configPath)).not.toHaveProperty("prompt");
+
+      await commands.get("glm-vision:prompt")?.handler("", ctx);
+      expect(notify).toHaveBeenLastCalledWith(PRESET_PROMPTS[preset], "info");
+
+      // A freshly loaded extension reports the same persisted preset text.
+      const reloadedNotify = vi.fn();
+      const reloaded = setupExtension(configPath);
+      await reloaded.commands.get("glm-vision:prompt")?.handler("", { ui: { notify: reloadedNotify } });
+      expect(reloadedNotify).toHaveBeenCalledTimes(1);
+      expect(reloadedNotify).toHaveBeenLastCalledWith(PRESET_PROMPTS[preset], "info");
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 });
