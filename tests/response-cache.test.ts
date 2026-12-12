@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_CONFIG,
   PRESET_PROMPTS,
+  cacheStats,
   createGlmVisionExtension,
   loadCache,
   loadConfig,
@@ -77,6 +78,20 @@ afterEach(() => {
 });
 
 const IMAGE_BLOCK = { type: "image", data: "c2FtcGxlLWltYWdlLWJ5dGVz", mediaType: "image/png" };
+
+function validCacheEntry(description: string, base64 = "dmFsaWQ=") {
+  return makeCacheEntry(
+    [{ base64, mediaType: "image/png" }],
+    DEFAULT_CONFIG.model,
+    PRESET_PROMPTS.default,
+    "default",
+    description,
+  );
+}
+
+function readCacheFile(cachePath: string) {
+  return JSON.parse(fs.readFileSync(cachePath, "utf-8"));
+}
 
 describe("response cache", () => {
   it("serves a repeated identical request from cache and calls fetch once", async () => {
@@ -506,5 +521,95 @@ describe("response cache", () => {
     cache.entries = { nullRow: null, invalidTimestamp: { ...e3, createdAt: "invalid" }, a: e1, b: e2, c: e3 };
     pruneCache(cache, 2);
     expect(cache.entries).toEqual({ c: e3, b: e2 });
+  });
+
+  it("prunes a malformed row out of the persisted cache file", () => {
+    const dir = tempDir();
+    const cachePath = path.join(dir, "glm-vision-cache.json");
+    const valid = validCacheEntry("valid description");
+    const malformed = { ...valid, createdAt: "not-a-date" };
+    fs.writeFileSync(cachePath, JSON.stringify({ version: 1, entries: { valid, malformed } }, null, 2));
+
+    const loaded = loadCache(cachePath);
+    expect(loaded).toEqual({ version: 1, entries: { valid } });
+
+    // Same sequence the extension runs before persisting (tool_result miss and cache-max):
+    // prune unusable rows, then write, so the file self-heals instead of keeping them.
+    pruneCache(loaded, DEFAULT_CONFIG.cacheMaxEntries ?? 100);
+    saveCache(loaded, cachePath);
+
+    expect(readCacheFile(cachePath)).toEqual({ version: 1, entries: { valid } });
+    expect(fs.readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("cache-max drops the malformed row from the persisted cache file", async () => {
+    const configPath = tempConfigPath();
+    const { commands, cachePath } = setupExtension(configPath);
+    const valid = validCacheEntry("valid description");
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    fs.writeFileSync(cachePath, JSON.stringify({
+      version: 1,
+      entries: { valid, malformed: { ...valid, description: " \t" } },
+    }));
+
+    const notify = vi.fn();
+    await commands.get("glm-vision:cache-max")?.handler("100", { ui: { notify } });
+
+    expect(notify).toHaveBeenLastCalledWith("glm-vision cache max -> 100", "info");
+    expect(loadConfig(configPath).cacheMaxEntries).toBe(100);
+    expect(readCacheFile(cachePath)).toEqual({ version: 1, entries: { valid } });
+  });
+
+  it("yields an empty cache and prunes every row when the whole cache file is invalid", () => {
+    const dir = tempDir();
+    const cachePath = path.join(dir, "glm-vision-cache.json");
+    const entry = validCacheEntry("description");
+    fs.writeFileSync(cachePath, JSON.stringify({
+      version: 1,
+      entries: {
+        nullRow: null,
+        arrayRow: [entry],
+        missingDescription: { createdAt: entry.createdAt },
+        blankDescription: { ...entry, description: " \t" },
+        numericDescription: { ...entry, description: 42 },
+        invalidTimestamp: { ...entry, createdAt: "not-a-date" },
+        missingTimestamp: { description: entry.description },
+        numericTimestamp: { ...entry, createdAt: 0 },
+      },
+    }));
+
+    expect(() => loadCache(cachePath)).not.toThrow();
+    const loaded = loadCache(cachePath);
+    expect(loaded).toEqual({ version: 1, entries: {} });
+    expect(cacheStats(cachePath)).toEqual({ entries: 0, path: cachePath });
+
+    pruneCache(loaded, DEFAULT_CONFIG.cacheMaxEntries ?? 100);
+    expect(() => saveCache(loaded, cachePath)).not.toThrow();
+    expect(readCacheFile(cachePath)).toEqual({ version: 1, entries: {} });
+  });
+
+  it("returns an empty cache without throwing for documents that are not a version 1 cache", () => {
+    const dir = tempDir();
+    const cachePath = path.join(dir, "glm-vision-cache.json");
+    const documents = [
+      "",
+      "   ",
+      "not json",
+      "0",
+      '"cache"',
+      "[]",
+      "{}",
+      '{"version":1}',
+      '{"version":1,"entries":[]}',
+      '{"version":1,"entries":null}',
+      '{"version":2,"entries":{"a":{"createdAt":"2026-01-01T00:00:00.000Z","description":"d"}}}',
+    ];
+
+    for (const document of documents) {
+      fs.writeFileSync(cachePath, document);
+      expect(() => loadCache(cachePath), document).not.toThrow();
+      expect(loadCache(cachePath), document).toEqual({ version: 1, entries: {} });
+      expect(cacheStats(cachePath), document).toEqual({ entries: 0, path: cachePath });
+    }
   });
 });
