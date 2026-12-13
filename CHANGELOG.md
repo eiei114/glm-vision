@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.20] - 2026-12-13
+
+### Documentation
+
+- Match the README `/glm-vision:cache-status` row to the registered command description and actual output: the command shows cache status and the cache file path.
+- Refresh the pinned install example to `glm-vision@1.4.20` so it stays in sync with `package.json`.
+
 ## [1.4.19] - 2026-12-08
 
 ### Fixed
