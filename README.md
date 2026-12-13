@@ -34,7 +34,7 @@ pi install npm:glm-vision
 Pin a specific version when you want reproducible installs:
 
 ```bash
-pi install npm:glm-vision@1.4.19
+pi install npm:glm-vision@1.4.20
 ```
 
 The pinned version must already be published on [npm](https://www.npmjs.com/package/glm-vision).
@@ -91,7 +91,7 @@ Command examples:
 | `/glm-vision:prompt-set` | Save and use a custom prompt. |
 | `/glm-vision:model` | Open a TUI picker to switch vision models. |
 | `/glm-vision:mode` | Open a TUI picker to switch prompt presets. |
-| `/glm-vision:cache-status` | Show cache status. |
+| `/glm-vision:cache-status` | Show cache status and cache file path. |
 | `/glm-vision:cache-on` | Enable response cache. |
 | `/glm-vision:cache-off` | Disable response cache. |
 | `/glm-vision:cache-clear` | Clear cached responses. |
