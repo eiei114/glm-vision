@@ -175,7 +175,7 @@ If `~/.pi` or this config file is missing, glm-vision uses defaults. If the conf
 
 ## API failures and retry behavior
 
-Z.AI requests time out after `requestTimeoutMs` (default: 30 seconds; configurable via `~/.pi/glm-vision.json` or `/glm-vision:timeout <seconds>`, clamped to 1-600 seconds). Transient failures (`408`, `409`, `425`, `429`, and `5xx`) are retried up to 3 total attempts with exponential backoff (`500ms`, then `1000ms`). Authentication, model-access, invalid JSON, and empty-response failures return clear `glm-vision error` messages while preserving the original image content.
+Z.AI requests time out after `requestTimeoutMs` (default: 30 seconds; configurable via `~/.pi/glm-vision.json` or `/glm-vision:timeout <seconds>`, clamped to 1-600 seconds). Transient failures (`408`, `409`, `425`, `429`, and `5xx`) are retried up to 3 total attempts with exponential backoff (`500ms`, then `1000ms`). Authentication, model-access, invalid JSON, and empty-response failures return clear `glm-vision error` messages while preserving the original image content. When a retryable response carries a `Retry-After` header expressed in seconds (e.g. `Retry-After: 2` on a `429`), that hint replaces the exponential delay for that backoff, capped at 60 seconds; missing or non-numeric values fall back to the default backoff.
 
 ## How authentication works
 
