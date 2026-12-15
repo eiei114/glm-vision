@@ -248,7 +248,7 @@ describe("extension behavior", () => {
   it("keeps original text and image in order when the GLM API fails", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => ({ ok: false, status: 500, text: async () => "upstream down" })),
+      vi.fn(async () => ({ ok: false, status: 500, headers: new Headers(), text: async () => "upstream down" })),
     );
     const { handlers } = setupExtension();
 

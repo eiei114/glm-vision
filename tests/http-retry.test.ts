@@ -37,10 +37,11 @@ function okResponse(content: string) {
   };
 }
 
-function errorResponse(status: number, body: string) {
+function errorResponse(status: number, body: string, headers?: Record<string, string>) {
   return {
     ok: false,
     status,
+    headers: new Headers(headers),
     json: async () => JSON.parse(body),
     text: async () => body,
   };
@@ -58,12 +59,12 @@ function stubFetch(handler: FetchLike) {
 }
 
 /** Round-trip a status sequence; the last entry repeats once exhausted. */
-function stubStatusSequence(statuses: number[], body = "upstream failure") {
+function stubStatusSequence(statuses: number[], body = "upstream failure", headers?: Record<string, string>) {
   let index = 0;
   return stubFetch(() => {
     const status = statuses[Math.min(index, statuses.length - 1)];
     index += 1;
-    return status === 200 ? okResponse("image description") : errorResponse(status, body);
+    return status === 200 ? okResponse("image description") : errorResponse(status, body, headers);
   });
 }
 
@@ -158,6 +159,75 @@ describe("retryable statuses", () => {
     expect(callTimes[1] - callTimes[0]).toBe(500);
     expect(callTimes[2] - callTimes[1]).toBe(1000);
     expect(error.message).toBe(expected);
+  });
+});
+
+describe("Retry-After header", () => {
+  it("uses the Retry-After hint from a 429 as the delay before the next attempt", async () => {
+    const { fetchMock, callTimes } = stubStatusSequence([429, 200], "upstream failure", { "Retry-After": "2" });
+
+    const description = await runDescribe();
+
+    expect(description).toBe("image description");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // The server hint (2 seconds) replaces the 500ms default backoff.
+    expect(callTimes[1] - callTimes[0]).toBe(2_000);
+  });
+
+  it("keeps honoring Retry-After on every backoff but never exceeds MAX_ATTEMPTS", async () => {
+    const { fetchMock, callTimes } = stubStatusSequence([429], "upstream failure", { "Retry-After": "2" });
+
+    const error = await captureError(runDescribe());
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(callTimes[1] - callTimes[0]).toBe(2_000);
+    expect(callTimes[2] - callTimes[1]).toBe(2_000);
+    expect(error.message).toBe("Z.AI rate limited the request (HTTP 429). Try again later: upstream failure");
+
+    // No fourth attempt fires even after another full backoff window.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("falls back to the default exponential backoff for a 503 without Retry-After", async () => {
+    const { fetchMock, callTimes } = stubStatusSequence([503]);
+
+    const error = await captureError(runDescribe());
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(callTimes[1] - callTimes[0]).toBe(500);
+    expect(callTimes[2] - callTimes[1]).toBe(1_000);
+    expect(error.message).toBe(
+      "Z.AI service error (HTTP 503). Retried automatically; try again later if it persists: upstream failure",
+    );
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(["not-a-number", "Wed, 21 Oct 2015 07:28:00 GMT", "-1"])(
+    "ignores non-second Retry-After value %j and uses the default backoff",
+    async (retryAfter) => {
+      const { fetchMock, callTimes } = stubStatusSequence([429, 200], "upstream failure", {
+        "Retry-After": retryAfter,
+      });
+
+      await expect(runDescribe()).resolves.toBe("image description");
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(callTimes[1] - callTimes[0]).toBe(500);
+    },
+  );
+
+  it("caps an oversized Retry-After hint at 60 seconds", async () => {
+    const { fetchMock, callTimes } = stubStatusSequence([503, 200], "upstream failure", {
+      "Retry-After": "3600",
+    });
+
+    await expect(runDescribe()).resolves.toBe("image description");
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(callTimes[1] - callTimes[0]).toBe(60_000);
   });
 });
 

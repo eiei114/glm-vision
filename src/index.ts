@@ -19,6 +19,8 @@ export const MIN_REQUEST_TIMEOUT_MS = 1_000;
 export const MAX_REQUEST_TIMEOUT_MS = 600_000;
 const MAX_ATTEMPTS = 3;
 const RETRY_BASE_DELAY_MS = 500;
+/** Cap for a server-provided Retry-After hint so a bad header cannot stall retries. */
+const RETRY_MAX_DELAY_MS = 60_000;
 const DEFAULT_CACHE_MAX_ENTRIES = 100;
 const DEFAULT_MAX_IMAGES = 4;
 
@@ -578,6 +580,15 @@ function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
 }
 
+/** Retry-After header value in seconds as a capped delay; undefined when absent or not a number of seconds. */
+function retryAfterDelayMs(res: Response): number | undefined {
+  const value = res.headers.get("retry-after")?.trim();
+  if (!value) return undefined;
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds < 0) return undefined;
+  return Math.min(seconds * 1000, RETRY_MAX_DELAY_MS);
+}
+
 /** Slice to at most `maxChars` UTF-16 units, dropping a trailing lone high surrogate. */
 function truncateWellFormed(text: string, maxChars: number): string {
   const sliced = text.slice(0, maxChars);
@@ -626,6 +637,7 @@ async function fetchWithRetry(
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const callerSignal = init.signal || undefined;
     const { signal, cleanup } = createTimeoutSignal(callerSignal, timeoutMs);
+    let retryDelayMs: number | undefined;
 
     try {
       const res = await fetch(url, { ...init, signal });
@@ -635,6 +647,7 @@ async function fetchWithRetry(
       }
 
       lastError = explainHttpError(res.status, await readErrorBody(res), model);
+      retryDelayMs = retryAfterDelayMs(res);
     } catch (err: any) {
       // A caller abort and a per-attempt timeout both reject with an
       // AbortError, so the caller signal decides which message the user sees.
@@ -653,7 +666,7 @@ async function fetchWithRetry(
     }
 
     try {
-      await sleep(RETRY_BASE_DELAY_MS * 2 ** (attempt - 1), callerSignal);
+      await sleep(retryDelayMs ?? RETRY_BASE_DELAY_MS * 2 ** (attempt - 1), callerSignal);
     } catch (err: any) {
       throw new Error("Z.AI request was cancelled", { cause: err });
     }
