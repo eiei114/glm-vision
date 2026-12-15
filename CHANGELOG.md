@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.21] - 2026-12-16
+
+### Fixed
+
+- Mark a Z.AI vision response that stops with `finish_reason: "length"` as truncated instead of returning it as a complete description, and do not write that truncated answer to the response cache so a later read can retry.
+
 ## [1.4.20] - 2026-12-13
 
 ### Documentation
