@@ -675,6 +675,15 @@ async function fetchWithRetry(
   throw new Error(lastError || "Z.AI request failed.");
 }
 
+/** Marker appended when the model stopped because it hit the response token limit. */
+export const TRUNCATED_RESPONSE_MARKER =
+  "\n\n[glm-vision: response truncated at the model token limit. Re-read a smaller region to get the rest.]";
+
+export interface VisionResult {
+  description: string;
+  truncated: boolean;
+}
+
 /** Describe a single image via the Z.AI vision API. */
 export async function describeImage(
   img: ImageData,
@@ -698,6 +707,19 @@ export async function describeImages(
   signal?: AbortSignal,
   requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
 ): Promise<string> {
+  return (await describeImagesResult(images, model, prompt, apiKey, skippedCount, signal, requestTimeoutMs)).description;
+}
+
+/** Describe one or more labeled images and report whether the response was truncated. */
+export async function describeImagesResult(
+  images: LabeledImageData[],
+  model: string,
+  prompt: string,
+  apiKey: string,
+  skippedCount = 0,
+  signal?: AbortSignal,
+  requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<VisionResult> {
   const url = `${BASE_URL}/chat/completions`;
   const requestContent = buildVisionRequestContent(prompt, images, skippedCount);
 
@@ -738,14 +760,19 @@ export async function describeImages(
     });
   }
 
-  const description = json?.choices?.[0]?.message?.content;
+  const choice = json?.choices?.[0];
+  const description = choice?.message?.content;
   if (typeof description !== "string" || !description.trim()) {
     throw new Error(
       "Z.AI returned an empty response. The original image was left attached; try again or switch models with colon commands (e.g. /glm-vision:glm-4.6v).",
     );
   }
 
-  return description;
+  const truncated = choice?.finish_reason === "length";
+  return {
+    description: truncated ? description + TRUNCATED_RESPONSE_MARKER : description,
+    truncated,
+  };
 }
 
 /** Optional override paths for glm-vision config and cache files in tests or custom installs. */
@@ -907,7 +934,7 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
       }
 
       try {
-        const description = await describeImages(
+        const result = await describeImagesResult(
           images,
           config.model,
           prompt,
@@ -916,7 +943,8 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
           ctx.signal,
           config.requestTimeoutMs || DEFAULT_REQUEST_TIMEOUT_MS,
         );
-        if (config.cacheEnabled !== false) {
+        const description = result.description;
+        if (!result.truncated && config.cacheEnabled !== false) {
           const cache = loadCache(cachePath);
           cache.entries[cacheKey] = makeCacheEntry(images, config.model, prompt, promptMode, description);
           pruneCache(cache, config.cacheMaxEntries || DEFAULT_CACHE_MAX_ENTRIES);
