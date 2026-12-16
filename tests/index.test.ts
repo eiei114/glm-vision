@@ -838,3 +838,180 @@ describe("/glm-vision:prompt shows the active prompt text", () => {
     },
   );
 });
+describe("command persist failure handling", () => {
+  function seedConfigFile(configPath: string, raw: Record<string, unknown>) {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, JSON.stringify(raw));
+  }
+
+  it("reports a save failure on /glm-vision:on without mutating config", async () => {
+    const configPath = tempConfigPath();
+    seedConfigFile(configPath, { enabled: false, model: "glm-4.6v" });
+    const { commands, configPath: cfg } = setupExtension(configPath);
+    const notify = vi.fn();
+    const ctx = { ui: { notify } };
+
+    vi.mocked(fs.writeFileSync).mockImplementationOnce(() => {
+      throw new Error("EACCES: permission denied");
+    });
+
+    await expect(commands.get("glm-vision:on")?.handler("", ctx)).resolves.toBeUndefined();
+
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      `glm-vision: could not save ${cfg}: EACCES: permission denied`,
+      "error",
+    );
+    expect(loadConfig(cfg).enabled).toBe(false);
+
+    notify.mockClear();
+    await commands.get("glm-vision:status")?.handler("", ctx);
+    expect(notify.mock.lastCall?.[0]).toContain("glm-vision: OFF");
+  });
+
+  it.each([
+    {
+      name: "/glm-vision:off",
+      setup: { enabled: true },
+      invoke: (commands: Map<string, any>, ctx: any) => commands.get("glm-vision:off")?.handler("", ctx),
+      assert: (cfg: string) => expect(loadConfig(cfg).enabled).toBe(true),
+    },
+    {
+      name: "/glm-vision:reset",
+      setup: { model: "glm-4.6v-flash", promptMode: "ocr", enabled: false, cacheMaxEntries: 9 },
+      invoke: (commands: Map<string, any>, ctx: any) => commands.get("glm-vision:reset")?.handler("", ctx),
+      assert: (cfg: string) => expect(loadConfig(cfg)).toMatchObject({ model: "glm-4.6v-flash", promptMode: "ocr", enabled: false, cacheMaxEntries: 9 }),
+    },
+    {
+      name: "/glm-vision:model <model>",
+      setup: { model: "glm-4.6v", enabled: false },
+      invoke: (commands: Map<string, any>, ctx: any) => commands.get("glm-vision:model")?.handler("glm-4.6v-flash", ctx),
+      assert: (cfg: string) => expect(loadConfig(cfg)).toMatchObject({ model: "glm-4.6v", enabled: false }),
+    },
+    {
+      name: "/glm-vision:mode <preset>",
+      setup: { promptMode: "default" },
+      invoke: (commands: Map<string, any>, ctx: any) => commands.get("glm-vision:mode")?.handler("ocr", ctx),
+      assert: (cfg: string) => expect(loadConfig(cfg).promptMode).toBe("default"),
+    },
+    {
+      name: "/glm-vision:prompt-set <text>",
+      setup: { promptMode: "default" },
+      invoke: (commands: Map<string, any>, ctx: any) => commands.get("glm-vision:prompt-set")?.handler("custom prompt", ctx),
+      assert: (cfg: string) => {
+        const loaded = loadConfig(cfg);
+        expect(loaded.promptMode).toBe("default");
+        expect(loaded.prompt).toBeUndefined();
+      },
+    },
+    {
+      name: "/glm-vision:timeout 45",
+      setup: { requestTimeoutMs: 30_000 },
+      invoke: (commands: Map<string, any>, ctx: any) => commands.get("glm-vision:timeout")?.handler("45", ctx),
+      assert: (cfg: string) => expect(loadConfig(cfg).requestTimeoutMs).toBe(30_000),
+    },
+    {
+      name: "/glm-vision:cache-on",
+      setup: { cacheEnabled: false },
+      invoke: (commands: Map<string, any>, ctx: any) => commands.get("glm-vision:cache-on")?.handler("", ctx),
+      assert: (cfg: string) => expect(loadConfig(cfg).cacheEnabled).toBe(false),
+    },
+    {
+      name: "/glm-vision:cache-off",
+      setup: { cacheEnabled: true },
+      invoke: (commands: Map<string, any>, ctx: any) => commands.get("glm-vision:cache-off")?.handler("", ctx),
+      assert: (cfg: string) => expect(loadConfig(cfg).cacheEnabled).toBe(true),
+    },
+  ])("reports a save failure for $name without mutating config", async ({ setup, invoke, assert }) => {
+    const configPath = tempConfigPath();
+    seedConfigFile(configPath, setup);
+    const { commands, configPath: cfg } = setupExtension(configPath);
+    const notify = vi.fn();
+    const ctx = { ui: { notify } };
+
+    vi.mocked(fs.writeFileSync).mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+
+    await expect(invoke(commands, ctx)).resolves.toBeUndefined();
+
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      `glm-vision: could not save ${cfg}: disk full`,
+      "error",
+    );
+    assert(cfg);
+  });
+
+  it("keeps saved cacheMaxEntries and warns when cache pruning write fails", async () => {
+    const configPath = tempConfigPath();
+    seedConfigFile(configPath, { cacheMaxEntries: 50 });
+    const { commands, configPath: cfg, cachePath } = setupExtension(configPath);
+    saveCache(
+      {
+        version: 1,
+        entries: {
+          a: { createdAt: "2026-01-01T00:00:00.000Z", description: "a", imageHash: "a", imageHashes: ["a"], mediaType: "image/png", mediaTypes: ["image/png"], model: "glm-4.6v", promptHash: "p", promptMode: "default" },
+          b: { createdAt: "2026-01-02T00:00:00.000Z", description: "b", imageHash: "b", imageHashes: ["b"], mediaType: "image/png", mediaTypes: ["image/png"], model: "glm-4.6v", promptHash: "p", promptMode: "default" },
+        },
+      },
+      cachePath,
+    );
+    const cacheBefore = fs.readFileSync(cachePath, "utf-8");
+    const notify = vi.fn();
+    const ctx = { ui: { notify } };
+
+    const realWrite = vi.mocked(fs.writeFileSync).getMockImplementation();
+    vi.mocked(fs.writeFileSync).mockImplementation((file: any, data: any, options: any) => {
+      if (String(file).startsWith(String(cachePath))) {
+        throw new Error("read-only cache");
+      }
+      return (realWrite as any)(file, data, options);
+    });
+
+    try {
+      await expect(commands.get("glm-vision:cache-max")?.handler("5", ctx)).resolves.toBeUndefined();
+
+      expect(loadConfig(cfg).cacheMaxEntries).toBe(5);
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith(
+        expect.stringContaining(`glm-vision: could not save ${cachePath}: read-only cache`),
+        "warning",
+      );
+      expect(notify.mock.calls[0][0]).toContain("pruning did not run");
+      expect(fs.readFileSync(cachePath, "utf-8")).toBe(cacheBefore);
+    } finally {
+      vi.mocked(fs.writeFileSync).mockImplementation(realWrite as any);
+    }
+  });
+
+  it("reports an error and never notifies cleared when cache-clear write fails", async () => {
+    const configPath = tempConfigPath();
+    const { commands, cachePath } = setupExtension(configPath);
+    saveCache(
+      {
+        version: 1,
+        entries: {
+          keep: { createdAt: "2026-01-01T00:00:00.000Z", description: "keep", imageHash: "k", imageHashes: ["k"], mediaType: "image/png", mediaTypes: ["image/png"], model: "glm-4.6v", promptHash: "p", promptMode: "default" },
+        },
+      },
+      cachePath,
+    );
+    const notify = vi.fn();
+    const ctx = { ui: { notify } };
+
+    vi.mocked(fs.writeFileSync).mockImplementationOnce(() => {
+      throw new Error("EPERM: operation not permitted");
+    });
+
+    await expect(commands.get("glm-vision:cache-clear")?.handler("", ctx)).resolves.toBeUndefined();
+
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      `glm-vision: could not save ${cachePath}: EPERM: operation not permitted`,
+      "error",
+    );
+    expect(notify).not.toHaveBeenCalledWith("glm-vision cache: cleared", "info");
+    expect(Object.keys(loadCache(cachePath).entries)).toEqual(["keep"]);
+  });
+});

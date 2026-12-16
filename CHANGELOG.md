@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.22] - 2026-12-16
+
+### Fixed
+
+- Report a config or cache write failure from `/glm-vision:*` commands as `glm-vision: could not save <path>: <underlying message>`, restore the unsaved in-memory setting, and keep the previous on-disk value. For `/glm-vision:cache-max <n>`, keep the saved `cacheMaxEntries` value but warn when cache pruning could not be written.
+
 ## [1.4.21] - 2026-12-16
 
 ### Fixed
