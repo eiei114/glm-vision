@@ -218,6 +218,18 @@ This can happen when glm-vision is disabled, the active provider is not `zai`, t
 - Retry with a smaller or cropped image.
 - Include the exact `[glm-vision error: ...]` text when filing a bug.
 
+### Config or cache write fails
+
+If a command cannot persist its change, glm-vision reports an error and leaves the previous setting in effect:
+
+```text
+glm-vision: could not save <path>: <underlying message>
+```
+
+The setting was not applied. Fix the file permission, disk space, or path issue, then run the command again.
+
+For `/glm-vision:cache-max <n>`, the config is saved first. If pruning the cache file then fails, glm-vision keeps the saved `cacheMaxEntries` value and reports a warning naming the cache path that states pruning did not run.
+
 ## Contributing
 
 Use the GitHub issue templates for bug reports and feature requests. Bug reports should include Pi version, package version, OS, selected z.ai model, image type, reproduction steps, and any `[glm-vision error: ...]` output.

@@ -287,6 +287,16 @@ export function saveConfig(c: VisionConfig, configPath = getConfigPath()) {
   writeJsonAtomically(configPath, normalizeConfig(c));
 }
 
+function trySaveConfig(c: VisionConfig, configPath = getConfigPath()): string | undefined {
+  try {
+    saveConfig(c, configPath);
+    return undefined;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return `glm-vision: could not save ${configPath}: ${message}`;
+  }
+}
+
 // -- Cache ------------------------------------------------------
 function isUsableCacheEntry(entry: unknown): boolean {
   // Only the description and timestamp are needed; legacy v1 rows lack image arrays.
@@ -312,6 +322,16 @@ export function loadCache(cachePath = getCachePath()): CacheFile {
 
 export function saveCache(cache: CacheFile, cachePath = getCachePath()) {
   writeJsonAtomically(cachePath, cache);
+}
+
+function trySaveCache(cache: CacheFile, cachePath = getCachePath()): string | undefined {
+  try {
+    saveCache(cache, cachePath);
+    return undefined;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return `glm-vision: could not save ${cachePath}: ${message}`;
+  }
 }
 
 function hash(value: string | Buffer): string {
@@ -985,17 +1005,33 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
       }
 
       if (command === "on") {
+        const prevEnabled = config.enabled;
+        const prevWarning = configWarning;
         config.enabled = true;
         configWarning = undefined;
-        saveConfig(config, configPath);
+        const saveErr = trySaveConfig(config, configPath);
+        if (saveErr) {
+          config.enabled = prevEnabled;
+          configWarning = prevWarning;
+          ctx.ui.notify(saveErr, "error");
+          return;
+        }
         ctx.ui.notify(`glm-vision: ON (${config.model})`, "info");
         return;
       }
 
       if (command === "off") {
+        const prevEnabled = config.enabled;
+        const prevWarning = configWarning;
         config.enabled = false;
         configWarning = undefined;
-        saveConfig(config, configPath);
+        const saveErr = trySaveConfig(config, configPath);
+        if (saveErr) {
+          config.enabled = prevEnabled;
+          configWarning = prevWarning;
+          ctx.ui.notify(saveErr, "error");
+          return;
+        }
         ctx.ui.notify("glm-vision: OFF", "info");
         return;
       }
@@ -1032,9 +1068,17 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
       }
 
       if (command === "reset") {
+        const prevConfig = config;
+        const prevWarning = configWarning;
         config = { ...DEFAULT_CONFIG };
         configWarning = undefined;
-        saveConfig(config, configPath);
+        const saveErr = trySaveConfig(config, configPath);
+        if (saveErr) {
+          config = prevConfig;
+          configWarning = prevWarning;
+          ctx.ui.notify(saveErr, "error");
+          return;
+        }
         ctx.ui.notify("glm-vision: reset to defaults", "info");
         return;
       }
@@ -1045,10 +1089,20 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
           ctx.ui.notify(getActivePrompt(config), "info");
           return;
         }
+        const prevPrompt = config.prompt;
+        const prevPromptMode = config.promptMode;
+        const prevWarning = configWarning;
         config.prompt = nextPrompt;
         config.promptMode = "custom";
         configWarning = undefined;
-        saveConfig(config, configPath);
+        const saveErr = trySaveConfig(config, configPath);
+        if (saveErr) {
+          config.prompt = prevPrompt;
+          config.promptMode = prevPromptMode;
+          configWarning = prevWarning;
+          ctx.ui.notify(saveErr, "error");
+          return;
+        }
         ctx.ui.notify("glm-vision prompt: custom prompt saved", "info");
         return;
       }
@@ -1057,10 +1111,20 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
         const modelArg = rest.join(" ").trim();
         if (modelArg) {
           if (isVisionModel(modelArg)) {
+            const prevModel = config.model;
+            const prevEnabled = config.enabled;
+            const prevWarning = configWarning;
             config.model = modelArg;
             config.enabled = true;
             configWarning = undefined;
-            saveConfig(config, configPath);
+            const saveErr = trySaveConfig(config, configPath);
+            if (saveErr) {
+              config.model = prevModel;
+              config.enabled = prevEnabled;
+              configWarning = prevWarning;
+              ctx.ui.notify(saveErr, "error");
+              return;
+            }
             ctx.ui.notify(`glm-vision model -> ${config.model}`, "info");
           } else {
             ctx.ui.notify(`Unknown model. Available: ${MODELS.join(", ")}`, "error");
@@ -1079,10 +1143,20 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
         const selected = await ctx.ui.select("Select vision model", [...MODELS], { signal: ctx.signal });
         if (!selected || !isVisionModel(selected)) return;
 
+        const prevModel = config.model;
+        const prevEnabled = config.enabled;
+        const prevWarning = configWarning;
         config.model = selected;
         config.enabled = true;
         configWarning = undefined;
-        saveConfig(config, configPath);
+        const saveErr = trySaveConfig(config, configPath);
+        if (saveErr) {
+          config.model = prevModel;
+          config.enabled = prevEnabled;
+          configWarning = prevWarning;
+          ctx.ui.notify(saveErr, "error");
+          return;
+        }
         ctx.ui.notify(`glm-vision model -> ${config.model}`, "info");
         return;
       }
@@ -1101,19 +1175,39 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
           const selected = await ctx.ui.select("Select prompt preset", [...PRESET_NAMES], { signal: ctx.signal });
           if (!selected || !isPresetPromptMode(selected)) return;
 
+          const prevPromptMode = config.promptMode;
+          const prevPrompt = config.prompt;
+          const prevWarning = configWarning;
           config.promptMode = selected;
           config.prompt = undefined;
           configWarning = undefined;
-          saveConfig(config, configPath);
+          const saveErr = trySaveConfig(config, configPath);
+          if (saveErr) {
+            config.promptMode = prevPromptMode;
+            config.prompt = prevPrompt;
+            configWarning = prevWarning;
+            ctx.ui.notify(saveErr, "error");
+            return;
+          }
           ctx.ui.notify(`glm-vision prompt mode -> ${selected}`, "info");
           return;
         }
 
         if (isPresetPromptMode(mode)) {
+          const prevPromptMode = config.promptMode;
+          const prevPrompt = config.prompt;
+          const prevWarning = configWarning;
           config.promptMode = mode;
           config.prompt = undefined;
           configWarning = undefined;
-          saveConfig(config, configPath);
+          const saveErr = trySaveConfig(config, configPath);
+          if (saveErr) {
+            config.promptMode = prevPromptMode;
+            config.prompt = prevPrompt;
+            configWarning = prevWarning;
+            ctx.ui.notify(saveErr, "error");
+            return;
+          }
           ctx.ui.notify(`glm-vision prompt mode -> ${mode}`, "info");
         } else {
           ctx.ui.notify(`Unknown prompt mode. Available: ${PRESET_NAMES.join(", ")}`, "error");
@@ -1138,9 +1232,17 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
         if (Number.isFinite(seconds) && seconds > 0) {
           const requestedMs = Math.round(seconds * 1000);
           const normalized = normalizeRequestTimeoutMs(requestedMs);
+          const prevTimeout = config.requestTimeoutMs;
+          const prevWarning = configWarning;
           config.requestTimeoutMs = normalized;
           configWarning = undefined;
-          saveConfig(config, configPath);
+          const saveErr = trySaveConfig(config, configPath);
+          if (saveErr) {
+            config.requestTimeoutMs = prevTimeout;
+            configWarning = prevWarning;
+            ctx.ui.notify(saveErr, "error");
+            return;
+          }
           if (normalized === requestedMs) {
             ctx.ui.notify(`glm-vision request timeout -> ${normalized / 1000}s`, "info");
           } else {
@@ -1168,33 +1270,65 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
           return;
         }
         if (subcommand === "on") {
+          const prevCacheEnabled = config.cacheEnabled;
+          const prevWarning = configWarning;
           config.cacheEnabled = true;
           configWarning = undefined;
-          saveConfig(config, configPath);
+          const saveErr = trySaveConfig(config, configPath);
+          if (saveErr) {
+            config.cacheEnabled = prevCacheEnabled;
+            configWarning = prevWarning;
+            ctx.ui.notify(saveErr, "error");
+            return;
+          }
           ctx.ui.notify("glm-vision cache: ON", "info");
           return;
         }
         if (subcommand === "off") {
+          const prevCacheEnabled = config.cacheEnabled;
+          const prevWarning = configWarning;
           config.cacheEnabled = false;
           configWarning = undefined;
-          saveConfig(config, configPath);
+          const saveErr = trySaveConfig(config, configPath);
+          if (saveErr) {
+            config.cacheEnabled = prevCacheEnabled;
+            configWarning = prevWarning;
+            ctx.ui.notify(saveErr, "error");
+            return;
+          }
           ctx.ui.notify("glm-vision cache: OFF", "info");
           return;
         }
         if (subcommand === "clear") {
-          clearCache(cachePath);
+          const cacheErr = trySaveCache({ version: 1, entries: {} }, cachePath);
+          if (cacheErr) {
+            ctx.ui.notify(cacheErr, "error");
+            return;
+          }
           ctx.ui.notify("glm-vision cache: cleared", "info");
           return;
         }
         if (subcommand === "max") {
           const maxEntries = Number(rest[1]);
           if (Number.isInteger(maxEntries) && maxEntries > 0) {
+            const prevMaxEntries = config.cacheMaxEntries;
+            const prevWarning = configWarning;
             config.cacheMaxEntries = maxEntries;
             configWarning = undefined;
-            saveConfig(config, configPath);
+            const saveErr = trySaveConfig(config, configPath);
+            if (saveErr) {
+              config.cacheMaxEntries = prevMaxEntries;
+              configWarning = prevWarning;
+              ctx.ui.notify(saveErr, "error");
+              return;
+            }
             const cache = loadCache(cachePath);
             pruneCache(cache, maxEntries);
-            saveCache(cache, cachePath);
+            const cacheErr = trySaveCache(cache, cachePath);
+            if (cacheErr) {
+              ctx.ui.notify(`${cacheErr}; cache max was saved but pruning did not run`, "warning");
+              return;
+            }
             ctx.ui.notify(`glm-vision cache max -> ${maxEntries}`, "info");
           } else {
             ctx.ui.notify("Usage: /glm-vision:cache-max <positive integer>", "error");
@@ -1209,19 +1343,39 @@ export function createGlmVisionExtension(options: GlmVisionExtensionOptions = {}
       }
 
       if (isPresetPromptMode(command)) {
+        const prevPromptMode = config.promptMode;
+        const prevPrompt = config.prompt;
+        const prevWarning = configWarning;
         config.promptMode = command;
         config.prompt = undefined;
         configWarning = undefined;
-        saveConfig(config, configPath);
+        const saveErr = trySaveConfig(config, configPath);
+        if (saveErr) {
+          config.promptMode = prevPromptMode;
+          config.prompt = prevPrompt;
+          configWarning = prevWarning;
+          ctx.ui.notify(saveErr, "error");
+          return;
+        }
         ctx.ui.notify(`glm-vision prompt mode -> ${command}`, "info");
         return;
       }
 
       if (MODELS.includes(trimmed)) {
+        const prevModel = config.model;
+        const prevEnabled = config.enabled;
+        const prevWarning = configWarning;
         config.model = trimmed;
         config.enabled = true;
         configWarning = undefined;
-        saveConfig(config, configPath);
+        const saveErr = trySaveConfig(config, configPath);
+        if (saveErr) {
+          config.model = prevModel;
+          config.enabled = prevEnabled;
+          configWarning = prevWarning;
+          ctx.ui.notify(saveErr, "error");
+          return;
+        }
         ctx.ui.notify(`glm-vision model -> ${config.model}`, "info");
       } else {
         ctx.ui.notify(
