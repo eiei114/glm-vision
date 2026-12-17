@@ -91,7 +91,7 @@ Cache hits are visible in returned tool content:
 [glm-vision: glm-4.6v, prompt=ocr, cache hit]
 ```
 
-Fresh API calls show `cache miss` and are saved for later reuse when the cache is enabled.
+Fresh API calls have no cache-hit marker in the returned tool content and are saved for later reuse when the cache is enabled.
 
 ## Checking Coding Plan model availability
 
