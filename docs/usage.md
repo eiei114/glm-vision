@@ -103,7 +103,7 @@ z.ai Coding Plan availability can change as new GLM vision models roll out. Run:
 
 The command uses your existing zai provider API key and probes the known vision-model candidates. It reports which models are currently accepted by the Coding Plan API, so maintainers can quickly decide whether `MODELS` and docs need an update.
 
-Each model is probed once with its own deadline, set by the request timeout (`/glm-vision:timeout <seconds>`, default 30s). A probe that gets no answer within that timeout is reported as `NO <model>: timed out after <N>s (no response)` rather than retried, so every model gets a verdict in bounded time. Aborting the session while probes are running reports cancellation instead of a timeout.
+Probes run with bounded concurrency (at most 2 in flight at a time) so a check does not burst the API key. Each model is probed once with its own deadline, set by the request timeout (`/glm-vision:timeout <seconds>`, default 30s). A probe that gets no answer within that timeout is reported as `NO <model>: timed out after <N>s (no response)` rather than retried. A `429` answer is reported as a rate limit (serving problem, not a model verdict), and a `5xx` answer is reported as a service error (serving problem, not a model verdict), so temporary serving issues are distinguishable from a model the Coding Plan does not accept. Aborting the session while probes are running reports cancellation instead of a timeout.
 
 To test a newly announced model before editing the extension, pass it explicitly:
 
