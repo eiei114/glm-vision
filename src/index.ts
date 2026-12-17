@@ -808,8 +808,8 @@ async function checkModelAvailability(
   timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
 ): Promise<{ model: string; ok: boolean; status?: number; message: string }> {
   const url = `${BASE_URL}/chat/completions`;
-  // Each probe gets its own deadline so one hung model cannot hold the
-  // whole Promise.all report; there is deliberately no retry here.
+  // Each probe gets its own deadline so one hung model cannot block the
+  // whole report; there is deliberately no retry here.
   const { signal: probeSignal, cleanup } = createTimeoutSignal(signal, timeoutMs);
 
   try {
@@ -829,6 +829,16 @@ async function checkModelAvailability(
 
     if (res.ok) {
       return { model, ok: true, status: res.status, message: "available" };
+    }
+
+    // 429/5xx are serving problems (rate limit or outage), not evidence that
+    // the Coding Plan rejects the model. Keep the status but report the
+    // condition distinctly so maintainers don't prune a valid model.
+    if (res.status === 429) {
+      return { model, ok: false, status: res.status, message: "rate limited (serving problem, not a model verdict)" };
+    }
+    if (res.status >= 500) {
+      return { model, ok: false, status: res.status, message: "service error (serving problem, not a model verdict)" };
     }
 
     const text = await res.text();
@@ -860,7 +870,19 @@ async function checkCodingPlanModels(
   signal?: AbortSignal,
   timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
 ): Promise<string> {
-  const results = await Promise.all(models.map((model) => checkModelAvailability(model, apiKey, signal, timeoutMs)));
+  // Bound fan-out so a burst of probes doesn't trigger rate limits that look
+  // like model rejection. At most 2 in flight; total time stays within
+  // ceil(models / 2) * timeout when probes hang.
+  const results: Array<{ model: string; ok: boolean; status?: number; message: string }> = new Array(models.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < models.length) {
+      const index = next++;
+      results[index] = await checkModelAvailability(models[index]!, apiKey, signal, timeoutMs);
+    }
+  };
+  const workerCount = Math.min(2, models.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
   return results
     .map((result) => {

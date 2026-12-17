@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.23] - 2026-12-18
+
+### Fixed
+
+- Bound `/glm-vision:check` probe fan-out to at most 2 models in flight at a time, so a default 5-model check no longer bursts the Coding Plan endpoint.
+- Report `429` rate limits and `5xx` responses as serving problems (not model-unavailable verdicts), so temporary throttling or outages no longer read like a rejected model. `docs/usage.md` now documents the bounded concurrency and the serving-problem verdict lines.
+
 ## [1.4.22] - 2026-12-16
 
 ### Fixed

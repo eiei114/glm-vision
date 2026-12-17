@@ -281,7 +281,7 @@ describe("check with a zai API key", () => {
     expect(collapsed).toHaveLength(160);
     expect(body).toContain("END-MARKER");
 
-    const fetchMock = stubFetch(() => errorResponse(500, body));
+    const fetchMock = stubFetch(() => errorResponse(400, body));
     const { commands } = setupExtension();
     const { ctx, notify } = keyedCtx();
 
@@ -289,7 +289,7 @@ describe("check with a zai API key", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenLastCalledWith(
-      `${REPORT_PREFIX}NO glm-4.6v: ${collapsed} (500)`,
+      `${REPORT_PREFIX}NO glm-4.6v: ${collapsed} (400)`,
       "info",
     );
     expect(reportOf(notify)).not.toContain("END-MARKER");
@@ -299,7 +299,7 @@ describe("check with a zai API key", () => {
     // The high surrogate sits at index 159, so a plain slice(0, 160) would
     // keep a lone high surrogate in the report line.
     const body = `${"x".repeat(159)}🚀tail`;
-    stubFetch(() => errorResponse(500, body));
+    stubFetch(() => errorResponse(400, body));
     const { commands } = setupExtension();
     const { ctx, notify } = keyedCtx();
 
@@ -307,14 +307,14 @@ describe("check with a zai API key", () => {
 
     const report = reportOf(notify);
     expect(report.isWellFormed()).toBe(true);
-    expect(report).toBe(`${REPORT_PREFIX}NO glm-4.6v: ${"x".repeat(159)} (500)`);
+    expect(report).toBe(`${REPORT_PREFIX}NO glm-4.6v: ${"x".repeat(159)} (400)`);
     expect(report).not.toContain("🚀");
   });
 
   it("keeps an emoji whole at the 160-character boundary with whitespace collapsing unchanged", async () => {
     // Collapsed: 157 x + " " + pair = exactly 160 units, so the pair survives.
     const body = `${"x".repeat(157)}\n 🚀 tail`;
-    stubFetch(() => errorResponse(500, body));
+    stubFetch(() => errorResponse(400, body));
     const { commands } = setupExtension();
     const { ctx, notify } = keyedCtx();
 
@@ -322,7 +322,7 @@ describe("check with a zai API key", () => {
 
     const report = reportOf(notify);
     expect(report.isWellFormed()).toBe(true);
-    expect(report).toBe(`${REPORT_PREFIX}NO glm-4.6v: ${"x".repeat(157)} 🚀 (500)`);
+    expect(report).toBe(`${REPORT_PREFIX}NO glm-4.6v: ${"x".repeat(157)} 🚀 (400)`);
     expect(report).not.toContain("tail");
   });
 
@@ -460,5 +460,80 @@ describe("check probe deadline", () => {
       "info",
     );
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("check probe classification and bounded concurrency", () => {
+  it("bounds probe fan-out to at most 2 in flight for a 5-model run", async () => {
+    vi.useFakeTimers();
+    let inFlight = 0;
+    let peak = 0;
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      // Hold the probe briefly so overlap is observable.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight--;
+      const body = JSON.parse(init?.body as string);
+      // Sanity: it's a real probe request.
+      expect(body.messages?.[0]?.content).toBe("ping");
+      return okResponse(200);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { commands } = setupExtension();
+    const { ctx, notify } = keyedCtx();
+
+    const done = commands.get("glm-vision:check")?.handler("", ctx);
+    await vi.advanceTimersByTimeAsync(100);
+    await done;
+
+    expect(fetchMock).toHaveBeenCalledTimes(CHECK_MODELS.length);
+    expect(peak).toBe(2);
+    expect(inFlight).toBe(0);
+    // All five models still reported in order.
+    expect(notify).toHaveBeenLastCalledWith(
+      `${REPORT_PREFIX}${CHECK_MODELS.map((m) => `OK ${m}: available (200)`).join("\n")}`,
+      "info",
+    );
+  });
+
+  it("reports a 429 as a rate limit without claiming the model is unavailable", async () => {
+    const fetchMock = stubFetch((model) => {
+      if (model === "glm-4.6v-flashx") return errorResponse(429, "rate limit exceeded");
+      return okResponse(200);
+    });
+    const { commands } = setupExtension();
+    const { ctx, notify } = keyedCtx();
+
+    await commands.get("glm-vision:check")?.handler("", ctx);
+
+    const report = reportOf(notify);
+    expect(report).toContain("NO glm-4.6v-flashx: rate limited (serving problem, not a model verdict) (429)");
+    expect(report).not.toMatch(/glm-4.6v-flashx.*unavailable/i);
+    expect(report).not.toMatch(/glm-4.6v-flashx.*not accepted/i);
+    // Other models still get their own verdicts.
+    expect(report).toContain("OK glm-4.6v: available (200)");
+    expect(report).toContain("OK glm-4.6v-flash: available (200)");
+    expect(report).toContain("OK glm-5v-turbo: available (200)");
+    expect(report).toContain("OK glm-4.5v: available (200)");
+    expect(fetchMock).toHaveBeenCalledTimes(CHECK_MODELS.length);
+  });
+
+  it("reports a 503 as a service error without claiming the model is unavailable", async () => {
+    const fetchMock = stubFetch((model) => {
+      if (model === "glm-4.5v") return errorResponse(503, "service unavailable");
+      return okResponse(200);
+    });
+    const { commands } = setupExtension();
+    const { ctx, notify } = keyedCtx();
+
+    await commands.get("glm-vision:check")?.handler("glm-4.6v, glm-4.5v", ctx);
+
+    const report = reportOf(notify);
+    expect(report).toContain("NO glm-4.5v: service error (serving problem, not a model verdict) (503)");
+    expect(report).not.toMatch(/glm-4.5v.*unavailable/i);
+    expect(report).not.toMatch(/glm-4.5v.*not accepted/i);
+    expect(report).toContain("OK glm-4.6v: available (200)");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
