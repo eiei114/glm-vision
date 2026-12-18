@@ -139,6 +139,7 @@ describe("retryable statuses", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     // Backoff before the second attempt is RETRY_BASE_DELAY_MS (500ms).
     expect(callTimes[1] - callTimes[0]).toBe(500);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it.each([
@@ -358,6 +359,58 @@ describe("timeout and cancellation", () => {
     // Each attempt burns its own 30s timeout, then waits 500ms / 1000ms.
     expect(callTimes[1] - callTimes[0]).toBe(30_000 + 500);
     expect(callTimes[2] - callTimes[1]).toBe(30_000 + 1_000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("aborts a stalled response body read after the per-attempt timeout", async () => {
+    const { fetchMock, callTimes } = stubFetch((_url, init) => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: () =>
+        new Promise((_resolve, reject) => {
+          const signal = init.signal!;
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        }),
+      text: async () => "",
+    }));
+
+    const error = await captureError(runDescribe({ requestTimeoutMs: 30_000 }));
+
+    expect(error.message).toBe("Z.AI request timed out after 30s after 3 attempts.");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    // Each attempt burns its own 30s timeout, then waits 500ms / 1000ms.
+    expect(callTimes[1] - callTimes[0]).toBe(30_000 + 500);
+    expect(callTimes[2] - callTimes[1]).toBe(30_000 + 1_000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("reports cancellation when the caller aborts during a stalled body read", async () => {
+    const caller = new AbortController();
+    const { fetchMock } = stubFetch((_url, init) => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: () =>
+        new Promise((_resolve, reject) => {
+          const signal = init.signal!;
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        }),
+      text: async () => "",
+    }));
+
+    const promise = describeImages(IMAGES, MODEL, PROMPT, API_KEY, 0, caller.signal, 30_000);
+    const settled = captureError(promise);
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    caller.abort();
+
+    expect((await settled).message).toBe("Z.AI request was cancelled");
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("recovers from one timed-out attempt with a fresh signal", async () => {

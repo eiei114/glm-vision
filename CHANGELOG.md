@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.24] - 2026-12-18
+
+### Fixed
+
+- Keep the per-attempt request timeout armed until the vision response body is consumed, so a stalled response body now fails with the existing timeout error instead of hanging past `requestTimeoutMs`. Caller aborts during a body read still report cancellation, and invalid JSON responses keep their existing error.
+
 ## [1.4.23] - 2026-12-18
 
 ### Fixed
