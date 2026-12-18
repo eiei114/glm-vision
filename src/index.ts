@@ -585,7 +585,15 @@ function createTimeoutSignal(
 }
 
 async function readErrorBody(res: Response): Promise<string> {
-  const text = await res.text().catch(() => "");
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (err: any) {
+    // Let abort/timeout/cancel propagate so the caller can classify and retry it.
+    const msg = err?.message || String(err);
+    if (err?.name === "AbortError" || /timed out|cancelled|aborted/i.test(msg)) throw err;
+    return "";
+  }
   if (!text) return "";
 
   try {
@@ -646,12 +654,13 @@ function explainFetchError(err: any, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS): st
   return `Z.AI network request failed: ${message}`;
 }
 
-async function fetchWithRetry(
+async function fetchWithRetry<T>(
   url: string,
   init: RequestInit,
   model: string,
   timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
-): Promise<Response> {
+  consume: (res: Response) => Promise<T>,
+): Promise<T> {
   let lastError: string | undefined;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
@@ -663,7 +672,7 @@ async function fetchWithRetry(
       const res = await fetch(url, { ...init, signal });
 
       if (res.ok || !isRetryableStatus(res.status) || attempt === MAX_ATTEMPTS) {
-        return res;
+        return await consume(res);
       }
 
       lastError = explainHttpError(res.status, await readErrorBody(res), model);
@@ -673,6 +682,9 @@ async function fetchWithRetry(
       // AbortError, so the caller signal decides which message the user sees.
       if (callerSignal?.aborted) {
         throw new Error("Z.AI request was cancelled", { cause: err });
+      }
+      if ((err as any)?.noRetry) {
+        throw err;
       }
 
       lastError = explainFetchError(err, timeoutMs);
@@ -743,7 +755,7 @@ export async function describeImagesResult(
   const url = `${BASE_URL}/chat/completions`;
   const requestContent = buildVisionRequestContent(prompt, images, skippedCount);
 
-  const res = await fetchWithRetry(
+  const json = await fetchWithRetry(
     url,
     {
       method: "POST",
@@ -765,20 +777,29 @@ export async function describeImagesResult(
     },
     model,
     requestTimeoutMs,
+    async (res) => {
+      if (!res.ok) {
+        const body = await readErrorBody(res);
+        throw Object.assign(new Error(explainHttpError(res.status, body, model)), { noRetry: true });
+      }
+
+      let parsed: any;
+      try {
+        parsed = await res.json();
+      } catch (err: any) {
+        // A body-read timeout/cancel surfaces as AbortError (or a timeout-shaped
+        // error from our signal reason); let fetchWithRetry classify it and apply
+        // retry/cap rules instead of relabelling it as invalid JSON.
+        const msg = err?.message || String(err);
+        if (err?.name === "AbortError" || /timed out|cancelled|aborted/i.test(msg)) throw err;
+        throw Object.assign(
+          new Error(`Z.AI returned invalid JSON: ${msg}`, { cause: err }),
+          { noRetry: true },
+        );
+      }
+      return parsed;
+    },
   );
-
-  if (!res.ok) {
-    throw new Error(explainHttpError(res.status, await readErrorBody(res), model));
-  }
-
-  let json: any;
-  try {
-    json = await res.json();
-  } catch (err: any) {
-    throw new Error(`Z.AI returned invalid JSON: ${err?.message || String(err)}`, {
-      cause: err,
-    });
-  }
 
   const choice = json?.choices?.[0];
   const description = choice?.message?.content;
